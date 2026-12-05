@@ -89,6 +89,8 @@ fn matches_filter(model: &Model, group: usize, s: &Session, filter: &str) -> boo
 
 fn render(model: &Model, view: &[(usize, &Session)], page: usize, pages: usize, filter: &str) {
     let l = lang();
+    // The menu only runs on a terminal; NO_COLOR still applies.
+    let color = super::no_color_unset();
     println!();
     let mut head = model.summary_line();
     if !filter.is_empty() {
@@ -111,7 +113,11 @@ fn render(model: &Model, view: &[(usize, &Session)], page: usize, pages: usize, 
             );
             prev_group = Some(*gi);
         }
-        println!("  {:>3}  {}", offset + 1, session_columns(model, s, 56));
+        println!(
+            "  {:>3}  {}",
+            offset + 1,
+            session_columns(model, s, 56, color)
+        );
     }
     println!();
     println!("{}{}", l.page(page + 1, pages), l.menu_select_hint());

@@ -2,7 +2,8 @@
 //! with the first messages of the highlighted session.
 
 use super::{
-    Model, Outcome, confirm_and_delete, display_title, project_label, prompt, session_columns,
+    Model, Outcome, confirm_and_delete, display_title, no_color_unset, project_label, prompt,
+    running_mark, session_columns,
 };
 use crate::claude::parse::{Role, preview_messages};
 use crate::claude::session::Session;
@@ -50,11 +51,31 @@ struct SessionRow {
     path: PathBuf,
     title: String,
     project: String,
+    /// Char range of the running mark in `text`, drawn bold red.
+    mark: Option<(usize, usize)>,
 }
 
 impl SkimItem for SessionRow {
     fn text(&self) -> Cow<'_, str> {
         Cow::Borrowed(&self.text)
+    }
+
+    fn display(&self, ctx: DisplayContext) -> Line<'_> {
+        let base = ctx.base_style;
+        // Let skim highlight the search matches on the full text first: it maps match
+        // positions onto this exact string, so it must not be shortened beforehand.
+        let line = ctx.to_line(Cow::Borrowed(&self.text));
+        match self.mark {
+            Some((start, end)) if no_color_unset() => restyle_chars(line, start, end, |st| {
+                // Keep search-match highlighting; color only the unmatched characters.
+                if st == base {
+                    st.patch(running_style())
+                } else {
+                    st
+                }
+            }),
+            _ => line,
+        }
     }
 
     fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
@@ -95,6 +116,39 @@ impl SessionRow {
         }
         out
     }
+}
+
+fn running_style() -> Style {
+    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+}
+
+/// Applies `f` to the style of the characters in `start..end` (char indices), splitting
+/// spans at the range edges. Text is unchanged.
+fn restyle_chars<'a>(
+    line: Line<'a>,
+    start: usize,
+    end: usize,
+    f: impl Fn(Style) -> Style,
+) -> Line<'a> {
+    let mut out = Line::default().style(line.style);
+    out.alignment = line.alignment;
+    let mut pos = 0;
+    for span in line.spans {
+        let chars: Vec<char> = span.content.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            let inside = (start..end).contains(&(pos + i));
+            let mut j = i + 1;
+            while j < chars.len() && (start..end).contains(&(pos + j)) == inside {
+                j += 1;
+            }
+            let style = if inside { f(span.style) } else { span.style };
+            out.push_span(Span::styled(chars[i..j].iter().collect::<String>(), style));
+            i = j;
+        }
+        pos += chars.len();
+    }
+    out
 }
 
 fn truncate_chars(s: &str, max: usize) -> String {
@@ -174,15 +228,17 @@ fn rows(model: &Model) -> Vec<Arc<dyn SkimItem>> {
             }));
         }
         for s in &g.sessions {
+            let columns = session_columns(model, s, 200, false);
+            // The running mark, if any, ends `columns`.
+            let mark = model.is_running(s).then(|| {
+                let end = columns.chars().count();
+                (end - running_mark().chars().count(), end)
+            });
             // In all-projects mode the project name is part of the line so it can be searched.
             let text = if model.all {
-                format!(
-                    "{}  [{}]",
-                    session_columns(model, s, 200),
-                    truncate(&project, 30)
-                )
+                format!("{columns}  [{}]", truncate(&project, 30))
             } else {
-                session_columns(model, s, 200)
+                columns
             };
             rows.push(Arc::new(SessionRow {
                 id: s.id.clone(),
@@ -190,8 +246,54 @@ fn rows(model: &Model) -> Vec<Arc<dyn SkimItem>> {
                 path: s.path.clone(),
                 title: display_title(s).to_string(),
                 project: project.clone(),
+                mark,
             }));
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skim::Matches;
+
+    #[test]
+    fn running_mark_is_red_but_matches_stay_highlighted() {
+        let base = Style::default();
+        let matched = Style::default().fg(Color::Cyan);
+        let ctx = DisplayContext {
+            score: 0,
+            matches: Matches::CharIndices(vec![0, 6]), // "a" and "运"
+            container_width: 80,
+            base_style: base,
+            matched_style: matched,
+        };
+        let text = "ab  ● 运行中  [p]";
+        let line = ctx.to_line(Cow::Borrowed(text));
+        let line = restyle_chars(line, 4, 9, |st| {
+            if st == base {
+                st.patch(running_style())
+            } else {
+                st
+            }
+        });
+
+        let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(rendered, text);
+        let style_of = |c: char| {
+            line.spans
+                .iter()
+                .find(|s| s.content.contains(c))
+                .map(|s| s.style)
+                .unwrap()
+        };
+        assert_eq!(style_of('a'), matched);
+        assert_eq!(style_of('b'), base);
+        assert_eq!(style_of('●'), running_style());
+        assert_eq!(style_of('运'), matched);
+        assert_eq!(style_of('行'), running_style());
+        assert_eq!(style_of('中'), running_style());
+        assert_eq!(style_of('['), base);
+    }
 }

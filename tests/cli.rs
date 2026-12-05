@@ -154,3 +154,27 @@ fn help_follows_language() {
     assert!(help("en").contains("Usage: cck sessions"));
     assert!(help("en").contains("numbered menu"));
 }
+
+#[test]
+fn piped_list_has_no_color_codes() {
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd = cwd.path().canonicalize().unwrap();
+    let config = fixture(&cwd, 2);
+    // Mark the first session as running, held by this (live) test process.
+    let sessions = config.path().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let pid = std::process::id();
+    fs::write(
+        sessions.join(format!("{pid}.json")),
+        format!(r#"{{"pid":{pid},"sessionId":"00000000-0000-4000-8000-000000000000"}}"#),
+    )
+    .unwrap();
+
+    let out = cck(config.path(), &cwd)
+        .env("CCK_LANG", "en")
+        .output()
+        .unwrap();
+    let out = String::from_utf8(out.stdout).unwrap();
+    assert!(out.contains("● running"), "{out}");
+    assert!(!out.contains('\x1b'), "{out:?}");
+}

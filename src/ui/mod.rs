@@ -12,7 +12,7 @@ use crate::i18n::lang;
 use crate::text::{human_size, pad_left, pad_right, short_time, truncate};
 use anyhow::Result;
 use std::collections::HashSet;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 /// Sessions on screen plus what is needed to reload them after a delete.
@@ -103,6 +103,7 @@ pub fn project_label(g: &Group) -> String {
 /// `cck sessions --list`: print and exit.
 pub fn print_list(model: &Model) {
     let l = lang();
+    let color = use_color();
     println!("{}", model.summary_line());
     println!();
     println!("  {}", column_header());
@@ -111,7 +112,7 @@ pub fn print_list(model: &Model) {
             println!("  {}", l.group_header(&project_label(g), g.sessions.len()));
         }
         for s in &g.sessions {
-            println!("  {}", session_columns(model, s, 60));
+            println!("  {}", session_columns(model, s, 60, color));
         }
     }
 }
@@ -127,12 +128,32 @@ pub fn column_header() -> String {
     )
 }
 
-/// `MM-DD HH:MM   SIZE  ID8  title  ● running`
-pub fn session_columns(model: &Model, s: &Session, title_width: usize) -> String {
-    let mark = if model.is_running(s) {
-        format!("  ● {}", lang().running())
-    } else {
-        String::new()
+/// The mark after a running session's title: `● running`.
+pub fn running_mark() -> String {
+    format!("● {}", lang().running())
+}
+
+/// Bold red, for the running mark.
+const RUNNING_ANSI: &str = "\x1b[1;31m";
+const RESET_ANSI: &str = "\x1b[0m";
+
+/// Whether to color plain stdout output: only on a terminal, and not when `NO_COLOR`
+/// is set (<https://no-color.org>). Piped output stays plain text for grep and scripts.
+pub fn use_color() -> bool {
+    std::io::stdout().is_terminal() && no_color_unset()
+}
+
+/// `NO_COLOR` set to a non-empty value disables color.
+pub fn no_color_unset() -> bool {
+    std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+}
+
+/// `MM-DD HH:MM   SIZE  ID8  title  ● running`. With `color`, the mark is bold red.
+pub fn session_columns(model: &Model, s: &Session, title_width: usize, color: bool) -> String {
+    let mark = match (model.is_running(s), color) {
+        (false, _) => String::new(),
+        (true, false) => format!("  {}", running_mark()),
+        (true, true) => format!("  {RUNNING_ANSI}{}{RESET_ANSI}", running_mark()),
     };
     format!(
         "{}  {}  {}  {}{mark}",
