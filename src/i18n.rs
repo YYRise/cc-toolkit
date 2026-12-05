@@ -1,0 +1,286 @@
+//! UI language: Chinese or English, following the system locale.
+//!
+//! Detection order: `CCK_LANG` (explicit override) > `LC_ALL` > `LC_MESSAGES` > `LANG`,
+//! then on macOS the first entry of `AppleLanguages`. Anything starting with `zh` is
+//! Chinese; everything else (including unset) is English.
+
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    Zh,
+    En,
+}
+
+static LANG: OnceLock<Lang> = OnceLock::new();
+
+/// The UI language for this process, detected once on first use.
+pub fn lang() -> Lang {
+    *LANG.get_or_init(detect)
+}
+
+fn detect() -> Lang {
+    for var in ["CCK_LANG", "LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(value) = std::env::var(var)
+            && let Some(lang) = parse_locale(&value)
+        {
+            return lang;
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(lang) = macos_preferred_language() {
+        return lang;
+    }
+    Lang::En
+}
+
+/// Maps a locale string such as `zh_CN.UTF-8`, `en_US` or `zh-Hans` to a language.
+/// Returns `None` for values that say nothing about language (empty, `C`, `POSIX`),
+/// so detection falls through to the next source.
+pub fn parse_locale(value: &str) -> Option<Lang> {
+    let v = value.trim();
+    if v.is_empty()
+        || v.eq_ignore_ascii_case("C")
+        || v.eq_ignore_ascii_case("POSIX")
+        || v.starts_with("C.")
+    {
+        return None;
+    }
+    if v.to_ascii_lowercase().starts_with("zh") {
+        Some(Lang::Zh)
+    } else {
+        Some(Lang::En)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_preferred_language() -> Option<Lang> {
+    let out = std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleLanguages"])
+        .output()
+        .ok()?;
+    // Output looks like: (\n    "zh-Hans-CN",\n    "en-CN"\n)
+    let text = String::from_utf8_lossy(&out.stdout);
+    let first = text.split('"').nth(1)?;
+    parse_locale(first)
+}
+
+/// All user-facing text. One method per message keeps call sites type-checked
+/// and lets messages with parameters be formatted per language.
+impl Lang {
+    fn pick(self, zh: &'static str, en: &'static str) -> &'static str {
+        match self {
+            Lang::Zh => zh,
+            Lang::En => en,
+        }
+    }
+
+    pub fn running(self) -> &'static str {
+        self.pick("运行中", "running")
+    }
+    pub fn no_content(self) -> &'static str {
+        self.pick("（无内容）", "(empty)")
+    }
+    pub fn all_projects(self) -> &'static str {
+        self.pick("所有项目", "All projects")
+    }
+    pub fn desktop_scratch(self) -> &'static str {
+        self.pick("[桌面临时]", "[desktop scratch]")
+    }
+    pub fn col_modified(self) -> &'static str {
+        self.pick("修改时间", "Modified")
+    }
+    pub fn col_size(self) -> &'static str {
+        self.pick("大小", "Size")
+    }
+    pub fn col_title(self) -> &'static str {
+        self.pick("标题", "Title")
+    }
+
+    pub fn no_sessions_here(self, dir: &str) -> String {
+        match self {
+            Lang::Zh => format!(
+                "当前目录没有 Claude Code 会话记录：{dir}\n可以用 --all-projects 查看所有项目。"
+            ),
+            Lang::En => format!(
+                "No Claude Code sessions for this directory: {dir}\nUse --all-projects to list every project."
+            ),
+        }
+    }
+    pub fn group_header(self, project: &str, count: usize) -> String {
+        match self {
+            Lang::Zh => format!("── {project} · {count} 个会话 ──"),
+            Lang::En => format!("── {project} · {count} session{} ──", plural(count)),
+        }
+    }
+    pub fn list_summary(self, sessions: usize, projects: usize, all: bool) -> String {
+        match (self, all) {
+            (Lang::Zh, true) => {
+                format!("共 {sessions} 个会话，{projects} 个项目（按项目分组，最近活跃的项目在前）")
+            }
+            (Lang::Zh, false) => format!("共 {sessions} 个会话（按最近修改排序）"),
+            (Lang::En, true) => format!(
+                "{sessions} session{} in {projects} project{} (grouped by project, most recently active first)",
+                plural(sessions),
+                plural(projects)
+            ),
+            (Lang::En, false) => format!(
+                "{sessions} session{} (most recently modified first)",
+                plural(sessions)
+            ),
+        }
+    }
+}
+
+/// Interactive UI text.
+impl Lang {
+    pub fn search_prompt(self) -> &'static str {
+        self.pick("搜索> ", "search> ")
+    }
+    pub fn fuzzy_keys(self) -> &'static str {
+        self.pick(
+            "↑↓ 移动  Tab 多选  Enter 删除选中  Esc 退出",
+            "↑↓ move  Tab multi-select  Enter delete selected  Esc quit",
+        )
+    }
+    pub fn preview_modified(self) -> &'static str {
+        self.pick("修改", "Modified")
+    }
+    pub fn preview_size(self) -> &'static str {
+        self.pick("大小", "Size")
+    }
+    pub fn preview_project(self) -> &'static str {
+        self.pick("项目", "Project")
+    }
+    pub fn preview_group_row(self) -> &'static str {
+        self.pick(
+            "（项目分组标题，不能删除）",
+            "(project group header, cannot be deleted)",
+        )
+    }
+    pub fn confirm_prompt(self) -> &'static str {
+        self.pick(
+            "确认删除？删除后无法恢复 [y/N] ",
+            "Delete? This cannot be undone [y/N] ",
+        )
+    }
+    pub fn cancelled(self) -> &'static str {
+        self.pick("已取消", "Cancelled")
+    }
+    pub fn return_prompt(self) -> &'static str {
+        self.pick(
+            "（回车返回列表，q 退出）",
+            "(Enter: back to list, q: quit) ",
+        )
+    }
+    pub fn no_sessions_left(self) -> &'static str {
+        self.pick("没有会话了", "No sessions left")
+    }
+    pub fn menu_select_hint(self) -> &'static str {
+        self.pick(
+            "输入要删除的编号（可多个：3 5 7，或范围：10-15）",
+            "Enter numbers to delete (e.g. 3 5 7, or a range 10-15)",
+        )
+    }
+    pub fn menu_keys(self) -> &'static str {
+        self.pick(
+            "  n 下一页  p 上一页  /关键词 搜索  / 清除搜索  q 退出",
+            "  n next page  p previous page  /word search  / clear search  q quit",
+        )
+    }
+    pub fn last_page(self) -> &'static str {
+        self.pick("已经是最后一页", "Already on the last page")
+    }
+    pub fn first_page(self) -> &'static str {
+        self.pick("已经是第一页", "Already on the first page")
+    }
+    pub fn no_matches(self) -> &'static str {
+        self.pick("（没有匹配的会话）", "(no matching sessions)")
+    }
+
+    pub fn page(self, current: usize, total: usize) -> String {
+        match self {
+            Lang::Zh => format!("第 {current}/{total} 页。"),
+            Lang::En => format!("Page {current}/{total}. "),
+        }
+    }
+    pub fn filter_label(self, filter: &str, matched: usize) -> String {
+        match self {
+            Lang::Zh => format!("过滤「{filter}」: {matched} 个"),
+            Lang::En => format!(
+                "filter \"{filter}\": {matched} match{}",
+                if matched == 1 { "" } else { "es" }
+            ),
+        }
+    }
+    pub fn skipped_running(self, id: &str, title: &str) -> String {
+        match self {
+            Lang::Zh => format!("跳过运行中的会话：{id}  {title}"),
+            Lang::En => format!("Skipping running session: {id}  {title}"),
+        }
+    }
+    pub fn will_delete(self, n: usize) -> String {
+        match self {
+            Lang::Zh => format!("将删除 {n} 个会话："),
+            Lang::En => format!("About to delete {n} session{}:", plural(n)),
+        }
+    }
+    pub fn deleted_report(self, n: usize, freed: &str) -> String {
+        match self {
+            Lang::Zh => format!("已删除 {n} 个会话，释放 {freed}"),
+            Lang::En => format!("Deleted {n} session{}, freed {freed}", plural(n)),
+        }
+    }
+    pub fn became_running(self, id: &str) -> String {
+        match self {
+            Lang::Zh => format!("跳过（刚刚变为运行中）：{id}"),
+            Lang::En => format!("Skipped (started running just now): {id}"),
+        }
+    }
+    pub fn delete_failed(self, id: &str, err: &str) -> String {
+        match self {
+            Lang::Zh => format!("删除失败：{id}：{err}"),
+            Lang::En => format!("Failed to delete {id}: {err}"),
+        }
+    }
+    pub fn bad_token(self, token: &str) -> String {
+        match self {
+            Lang::Zh => format!("无法识别：{token}"),
+            Lang::En => format!("Not understood: {token}"),
+        }
+    }
+    pub fn out_of_range(self, token: &str, max: usize) -> String {
+        match self {
+            Lang::Zh => format!("编号超出范围：{token}（有效 1-{max}）"),
+            Lang::En => format!("Out of range: {token} (valid 1-{max})"),
+        }
+    }
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_locale_values() {
+        assert_eq!(parse_locale("zh_CN.UTF-8"), Some(Lang::Zh));
+        assert_eq!(parse_locale("zh-Hans"), Some(Lang::Zh));
+        assert_eq!(parse_locale("ZH_TW"), Some(Lang::Zh));
+        assert_eq!(parse_locale("en_US.UTF-8"), Some(Lang::En));
+        assert_eq!(parse_locale("ja_JP.UTF-8"), Some(Lang::En));
+        assert_eq!(parse_locale(""), None);
+        assert_eq!(parse_locale("C"), None);
+        assert_eq!(parse_locale("C.UTF-8"), None);
+        assert_eq!(parse_locale("POSIX"), None);
+    }
+
+    #[test]
+    fn english_plurals() {
+        assert_eq!(Lang::En.group_header("x", 1), "── x · 1 session ──");
+        assert_eq!(Lang::En.group_header("x", 2), "── x · 2 sessions ──");
+    }
+}
