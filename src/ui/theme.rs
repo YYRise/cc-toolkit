@@ -1,0 +1,92 @@
+//! Look of the fuzzy finder: colored columns, project names as pills, and tree lines
+//! joining each project to its sessions. 256-color palette, readable on dark and light
+//! terminal backgrounds (text that must stay legible uses the terminal's own colors).
+
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+
+/// A column of a session row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Seg {
+    Time,
+    Size(u64),
+    Id,
+    Title,
+    Mark,
+}
+
+const PINK: u8 = 212;
+const MUTED: u8 = 103;
+const LINE: u8 = 60;
+const MB: u64 = 1024 * 1024;
+
+fn fg(c: u8) -> Style {
+    Style::default().fg(Color::Indexed(c))
+}
+
+/// skim `--color` spec.
+pub const SKIM_COLOR: &str = "dark,matched:222,matched_bg:-1,current_match:222:bold,\
+     current_match_bg:237,current_bg:237,pointer:212,marker:120,prompt:212:bold,info:103,\
+     header:103,border:60,separator:60,spinner:212";
+pub const POINTER: &str = "▶";
+pub const MARKER: &str = "✓";
+pub const SEPARATOR: &str = "─";
+
+pub fn prompt(label: &str) -> String {
+    format!("{label} ❯ ")
+}
+
+/// The sticky header: scope as a pill, counts, then the key help on its own line.
+pub fn header(scope: &str, counts: &str, keys: &str) -> String {
+    format!(
+        "\x1b[1;38;5;235;48;5;{PINK}m {scope} \x1b[0m {counts}\n\x1b[38;5;{MUTED}m{keys}\x1b[0m"
+    )
+}
+
+pub fn seg_style(seg: Seg) -> Style {
+    match seg {
+        Seg::Time => fg(110),
+        // Size by magnitude, so the big transcripts stand out.
+        Seg::Size(n) if n < MB => fg(108),
+        Seg::Size(n) if n < 10 * MB => fg(179),
+        Seg::Size(_) => fg(203),
+        Seg::Id => fg(141),
+        Seg::Title => Style::default(),
+        Seg::Mark => Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+    }
+}
+
+/// Drawn before every session row (display only, not searched).
+pub fn row_prefix() -> Span<'static> {
+    Span::styled("│ ", fg(LINE))
+}
+
+/// `╭─ <project pill> N sessions`
+pub fn group_line(label: &str, count: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled("╭─ ", fg(LINE)),
+        Span::styled(
+            format!(" {label} "),
+            Style::default()
+                .fg(Color::Indexed(231))
+                .bg(Color::Indexed(61))
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!(" {count}"), fg(MUTED)),
+    ])
+}
+
+/// ANSI SGR parameters for the preview pane.
+pub struct PreviewColors {
+    pub title: &'static str,
+    pub label: &'static str,
+    pub user: &'static str,
+    pub assistant: &'static str,
+}
+
+pub const PREVIEW: PreviewColors = PreviewColors {
+    title: "1;38;5;212",
+    label: "38;5;103",
+    user: "1;38;5;117",
+    assistant: "1;38;5;222",
+};

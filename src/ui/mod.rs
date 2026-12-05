@@ -3,6 +3,7 @@
 
 pub mod fuzzy;
 pub mod menu;
+pub mod theme;
 
 use crate::claude::delete::delete_sessions;
 use crate::claude::home_dir;
@@ -58,15 +59,19 @@ impl Model {
 
     /// First line of every view: scope and counts.
     pub fn summary_line(&self) -> String {
-        let l = lang();
-        let scope = match self.groups.first() {
+        format!("{}   {}", self.scope_label(), self.counts_label())
+    }
+
+    /// The project shown, or "all projects".
+    pub fn scope_label(&self) -> String {
+        match self.groups.first() {
             Some(g) if !self.all => project_label(g),
-            _ => l.all_projects().to_string(),
-        };
-        format!(
-            "{scope}   {}",
-            l.list_summary(self.total(), self.groups.len(), self.all)
-        )
+            _ => lang().all_projects().to_string(),
+        }
+    }
+
+    pub fn counts_label(&self) -> String {
+        lang().list_summary(self.total(), self.groups.len(), self.all)
     }
 }
 

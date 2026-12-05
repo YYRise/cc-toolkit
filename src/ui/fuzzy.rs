@@ -1,17 +1,18 @@
 //! Fuzzy finder UI built on skim: type to search, Tab to multi-select, preview pane
 //! with the first messages of the highlighted session.
 
+use super::theme::{self, Seg};
 use super::{
     Model, Outcome, confirm_and_delete, display_title, no_color_unset, project_label, prompt,
-    running_mark, session_columns,
+    running_mark,
 };
 use crate::claude::parse::{Role, preview_messages};
 use crate::claude::session::Session;
 use crate::i18n::lang;
-use crate::text::human_size;
+use crate::text::{human_size, pad_left, short_time, truncate};
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, Local};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use skim::prelude::*;
 use skim::tui::options::TuiLayout;
@@ -21,7 +22,12 @@ use std::path::PathBuf;
 
 /// A project header line in `--all-projects` mode. Selecting it does nothing.
 struct HeaderRow {
+    /// Searched text: project label and session count.
     text: String,
+    label: String,
+    count: String,
+    /// False when `NO_COLOR` is set.
+    color: bool,
 }
 
 impl SkimItem for HeaderRow {
@@ -30,12 +36,11 @@ impl SkimItem for HeaderRow {
     }
 
     fn display(&self, _ctx: DisplayContext) -> Line<'_> {
-        Line::from(Span::styled(
-            self.text.clone(),
-            Style::default()
-                .fg(Color::Blue)
-                .add_modifier(Modifier::BOLD),
-        ))
+        if self.color {
+            theme::group_line(&self.label, &self.count)
+        } else {
+            Line::from(format!("╭─ {}  {}", self.label, self.count))
+        }
     }
 
     fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
@@ -55,8 +60,12 @@ struct SessionRow {
     path: PathBuf,
     title: String,
     project: String,
-    /// Char range of the running mark in `text`, drawn bold red.
-    mark: Option<(usize, usize)>,
+    /// Char ranges of the columns in `text`, styled by the theme.
+    segs: Vec<(usize, usize, Seg)>,
+    /// False when `NO_COLOR` is set.
+    color: bool,
+    /// Draw the tree line joining the row to its group header (all-projects mode).
+    tree: bool,
 }
 
 impl SkimItem for SessionRow {
@@ -68,50 +77,66 @@ impl SkimItem for SessionRow {
         let base = ctx.base_style;
         // Let skim highlight the search matches on the full text first: it maps match
         // positions onto this exact string, so it must not be shortened beforehand.
-        let line = take_chars(ctx.to_line(Cow::Borrowed(&self.text)), self.shown);
-        match self.mark {
-            Some((start, end)) if no_color_unset() => restyle_chars(line, start, end, |st| {
+        let mut line = take_chars(ctx.to_line(Cow::Borrowed(&self.text)), self.shown);
+        if self.color {
+            for &(start, end, seg) in &self.segs {
+                let style = theme::seg_style(seg);
                 // Keep search-match highlighting; color only the unmatched characters.
-                if st == base {
-                    st.patch(running_style())
-                } else {
-                    st
-                }
-            }),
-            _ => line,
+                line = restyle_chars(line, start, end, |st| {
+                    if st == base { st.patch(style) } else { st }
+                });
+            }
         }
+        if self.tree {
+            line.spans.insert(0, theme::row_prefix());
+        }
+        line
     }
 
     fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
-        ItemPreview::AnsiText(self.preview_text())
+        if self.color {
+            ItemPreview::AnsiText(self.preview_text())
+        } else {
+            ItemPreview::Text(strip_ansi(&self.preview_text()))
+        }
     }
 }
 
 impl SessionRow {
     fn preview_text(&self) -> String {
         let l = lang();
-        let mut out = format!("\x1b[1m{}\x1b[0m\n", self.title);
-        out += &format!("ID    {}\n", self.id);
+        let theme::PreviewColors {
+            title: accent,
+            label: dim,
+            user,
+            assistant,
+        } = theme::PREVIEW;
+        let mut out = format!("\x1b[{accent}m{}\x1b[0m\n\n", self.title);
+        out += &format!("\x1b[{dim}mID\x1b[0m    {}\n", self.id);
         if let Ok(meta) = std::fs::metadata(&self.path)
             && let Ok(modified) = meta.modified()
         {
             let t = DateTime::<Local>::from(modified).format("%Y-%m-%d %H:%M");
             out += &format!(
-                "{}  {t}   {}  {}\n",
+                "\x1b[{dim}m{}\x1b[0m  {t}   \x1b[{dim}m{}\x1b[0m  {}\n",
                 l.preview_modified(),
                 l.preview_size(),
                 human_size(meta.len())
             );
         }
-        out += &format!("{}  {}\n", l.preview_project(), self.project);
-        out += "────────────────────────────────────────\n";
+        out += &format!(
+            "\x1b[{dim}m{}\x1b[0m  {}\n",
+            l.preview_project(),
+            self.project
+        );
+        out += &format!("\x1b[{dim}m────────────────────────────────────────\x1b[0m\n");
         let messages = File::open(&self.path)
             .and_then(|f| preview_messages(BufReader::new(f), 30))
             .unwrap_or_default();
         for (role, text) in messages {
             let (color, name) = match role {
-                Role::User => ("36", "user"),
-                Role::Assistant => ("33", "assistant"),
+                Role::User => (user, "user"),
+                Role::Assistant => (assistant, "assistant"),
             };
             out += &format!(
                 "\x1b[{color}m[{name}]\x1b[0m {}\n\n",
@@ -120,10 +145,6 @@ impl SessionRow {
         }
         out
     }
-}
-
-fn running_style() -> Style {
-    Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
 }
 
 /// Applies `f` to the style of the characters in `start..end` (char indices), splitting
@@ -151,6 +172,24 @@ fn restyle_chars<'a>(
             i = j;
         }
         pos += chars.len();
+    }
+    out
+}
+
+/// Removes SGR color sequences (`ESC [ ... m`), for `NO_COLOR`.
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            for c in chars.by_ref() {
+                if c == 'm' {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
     }
     out
 }
@@ -186,25 +225,31 @@ fn truncate_chars(s: &str, max: usize) -> String {
 
 pub fn run(model: &mut Model) -> Result<()> {
     let l = lang();
+    let color = no_color_unset();
     loop {
         if model.total() == 0 {
             println!("{}", l.no_sessions_left());
             return Ok(());
         }
-        let options = SkimOptionsBuilder::default()
+        let header = theme::header(&model.scope_label(), &model.counts_label(), l.fuzzy_keys());
+        let mut builder = SkimOptionsBuilder::default();
+        builder
             .multi(true)
             .no_sort(true) // keep project groups and recency order while filtering
             .layout(TuiLayout::Reverse)
             .height("100%")
-            .prompt(l.search_prompt())
-            .header(format!("{} │ {}", model.summary_line(), l.fuzzy_keys()))
+            .prompt(theme::prompt(l.search_prompt()))
+            .header(if color { header } else { strip_ansi(&header) })
+            .selector_icon(theme::POINTER)
+            .multi_select_icon(theme::MARKER)
+            .separator(theme::SEPARATOR)
+            .color(if color { theme::SKIM_COLOR } else { "bw" })
             .preview("")
-            .preview_window("right:50%:wrap")
-            .build()
-            .map_err(|e| anyhow!("skim options: {e}"))?;
+            .preview_window("right:50%:wrap");
+        let options = builder.build().map_err(|e| anyhow!("skim options: {e}"))?;
 
         let (tx, rx): (SkimItemSender, SkimItemReceiver) = unbounded();
-        tx.send(rows(model))
+        tx.send(rows(model, color))
             .map_err(|e| anyhow!("skim send: {e}"))?;
         drop(tx);
 
@@ -244,47 +289,77 @@ pub fn run(model: &mut Model) -> Result<()> {
     }
 }
 
-fn rows(model: &Model) -> Vec<Arc<dyn SkimItem>> {
+fn rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
+    let l = lang();
     let mut rows: Vec<Arc<dyn SkimItem>> = Vec::new();
     for g in &model.groups {
         let project = project_label(g);
         if model.all {
+            let count = l.session_count(g.sessions.len());
             rows.push(Arc::new(HeaderRow {
-                text: lang().group_header(&project, g.sessions.len()),
+                text: format!("{project}  {count}"),
+                label: project.clone(),
+                count,
+                color,
             }));
         }
         for s in &g.sessions {
-            let columns = session_columns(model, s, 200, false);
-            // The running mark, if any, ends `columns`.
-            let mark = model.is_running(s).then(|| {
-                let end = columns.chars().count();
-                (end - running_mark().chars().count(), end)
-            });
-            let shown = columns.chars().count();
+            let mut row = RowText::default();
+            row.push(&short_time(s.modified), Seg::Time);
+            row.push(&pad_left(&human_size(s.size), 6), Seg::Size(s.size));
+            row.push(&s.id[..8], Seg::Id);
+            row.push(&truncate(display_title(s), 200), Seg::Title);
+            if model.is_running(s) {
+                row.push(&running_mark(), Seg::Mark);
+            }
+            let shown = row.chars;
             // In all-projects mode the project name is appended so it can be searched;
             // `display` hides it.
-            let text = if model.all {
-                format!("{columns}  {project}")
-            } else {
-                columns
-            };
+            if model.all {
+                row.push(&project, Seg::Title);
+            }
             rows.push(Arc::new(SessionRow {
                 id: s.id.clone(),
-                text,
+                text: row.text,
                 shown,
                 path: s.path.clone(),
                 title: display_title(s).to_string(),
                 project: project.clone(),
-                mark,
+                segs: row.segs,
+                color,
+                tree: model.all,
             }));
         }
     }
     rows
 }
 
+/// Builds a row's text from columns separated by two spaces, recording each column's
+/// char range.
+#[derive(Default)]
+struct RowText {
+    text: String,
+    chars: usize,
+    segs: Vec<(usize, usize, Seg)>,
+}
+
+impl RowText {
+    fn push(&mut self, s: &str, seg: Seg) {
+        if !self.text.is_empty() {
+            self.text.push_str("  ");
+            self.chars += 2;
+        }
+        let start = self.chars;
+        self.text.push_str(s);
+        self.chars += s.chars().count();
+        self.segs.push((start, self.chars, seg));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Color;
     use skim::Matches;
 
     #[test]
@@ -300,13 +375,15 @@ mod tests {
         };
         let text = "ab  ● 运行中  [p]";
         let line = ctx.to_line(Cow::Borrowed(text));
-        let line = restyle_chars(line, 4, 9, |st| {
-            if st == base {
-                st.patch(running_style())
-            } else {
-                st
-            }
-        });
+        let running = theme::seg_style(Seg::Mark);
+        let line = restyle_chars(
+            line,
+            4,
+            9,
+            |st| {
+                if st == base { st.patch(running) } else { st }
+            },
+        );
 
         let rendered: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(rendered, text);
@@ -319,11 +396,20 @@ mod tests {
         };
         assert_eq!(style_of('a'), matched);
         assert_eq!(style_of('b'), base);
-        assert_eq!(style_of('●'), running_style());
+        assert_eq!(style_of('●'), running);
         assert_eq!(style_of('运'), matched);
-        assert_eq!(style_of('行'), running_style());
-        assert_eq!(style_of('中'), running_style());
+        assert_eq!(style_of('行'), running);
+        assert_eq!(style_of('中'), running);
         assert_eq!(style_of('['), base);
+    }
+
+    #[test]
+    fn strip_ansi_removes_colors_only() {
+        assert_eq!(
+            strip_ansi("\x1b[1;38;5;212m 所有 \x1b[0m x\ny"),
+            " 所有  x\ny"
+        );
+        assert_eq!(strip_ansi("plain"), "plain");
     }
 
     #[test]

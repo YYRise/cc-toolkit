@@ -123,6 +123,12 @@ impl Lang {
             ),
         }
     }
+    pub fn session_count(self, count: usize) -> String {
+        match self {
+            Lang::Zh => format!("{count} 个会话"),
+            Lang::En => format!("{count} session{}", plural(count)),
+        }
+    }
     pub fn group_header(self, project: &str, count: usize) -> String {
         match self {
             Lang::Zh => format!("── {project} · {count} 个会话 ──"),
@@ -151,7 +157,7 @@ impl Lang {
 /// Interactive UI text.
 impl Lang {
     pub fn search_prompt(self) -> &'static str {
-        self.pick("搜索> ", "search> ")
+        self.pick("搜索", "search")
     }
     pub fn fuzzy_keys(self) -> &'static str {
         self.pick(
