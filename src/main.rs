@@ -12,8 +12,11 @@ use std::path::{Path, PathBuf};
 
 /// Claude Code toolkit.
 #[derive(Parser)]
-#[command(name = "cck", version, about)]
+#[command(name = "cck", version, about, disable_version_flag = true)]
 struct Cli {
+    /// Print version
+    #[arg(short = 'v', long, short_alias = 'V', action = clap::ArgAction::Version)]
+    version: (),
     #[command(subcommand)]
     command: Command,
 }

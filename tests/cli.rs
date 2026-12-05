@@ -103,3 +103,20 @@ fn closed_pipe_does_not_panic() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!stderr.contains("panicked"), "{stderr}");
 }
+
+#[test]
+fn version_flags() {
+    for flag in ["-v", "-V", "--version"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_cck"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{flag}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(
+            stdout.trim(),
+            format!("cck {}", env!("CARGO_PKG_VERSION")),
+            "{flag}"
+        );
+    }
+}
