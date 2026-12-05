@@ -1,0 +1,197 @@
+//! Fuzzy finder UI built on skim: type to search, Tab to multi-select, preview pane
+//! with the first messages of the highlighted session.
+
+use super::{
+    Model, Outcome, confirm_and_delete, display_title, project_label, prompt, session_columns,
+};
+use crate::claude::parse::{Role, preview_messages};
+use crate::claude::session::Session;
+use crate::i18n::lang;
+use crate::text::{human_size, truncate};
+use anyhow::{Result, anyhow};
+use chrono::{DateTime, Local};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use skim::prelude::*;
+use skim::tui::options::TuiLayout;
+use std::fs::File;
+use std::io::BufReader;
+use std::path::PathBuf;
+
+/// A project header line in `--all-projects` mode. Selecting it does nothing.
+struct HeaderRow {
+    text: String,
+}
+
+impl SkimItem for HeaderRow {
+    fn text(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.text)
+    }
+
+    fn display(&self, _ctx: DisplayContext) -> Line<'_> {
+        Line::from(Span::styled(
+            self.text.clone(),
+            Style::default()
+                .fg(Color::Blue)
+                .add_modifier(Modifier::BOLD),
+        ))
+    }
+
+    fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
+        ItemPreview::Text(lang().preview_group_row().to_string())
+    }
+}
+
+/// One session line. Owns its data because skim needs `'static` items.
+struct SessionRow {
+    id: String,
+    /// What is shown and searched: time, size, id, [project], title, running mark.
+    text: String,
+    path: PathBuf,
+    title: String,
+    project: String,
+}
+
+impl SkimItem for SessionRow {
+    fn text(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.text)
+    }
+
+    fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
+        ItemPreview::AnsiText(self.preview_text())
+    }
+}
+
+impl SessionRow {
+    fn preview_text(&self) -> String {
+        let l = lang();
+        let mut out = format!("\x1b[1m{}\x1b[0m\n", self.title);
+        out += &format!("ID    {}\n", self.id);
+        if let Ok(meta) = std::fs::metadata(&self.path)
+            && let Ok(modified) = meta.modified()
+        {
+            let t = DateTime::<Local>::from(modified).format("%Y-%m-%d %H:%M");
+            out += &format!(
+                "{}  {t}   {}  {}\n",
+                l.preview_modified(),
+                l.preview_size(),
+                human_size(meta.len())
+            );
+        }
+        out += &format!("{}  {}\n", l.preview_project(), self.project);
+        out += "────────────────────────────────────────\n";
+        let messages = File::open(&self.path)
+            .and_then(|f| preview_messages(BufReader::new(f), 30))
+            .unwrap_or_default();
+        for (role, text) in messages {
+            let (color, name) = match role {
+                Role::User => ("36", "user"),
+                Role::Assistant => ("33", "assistant"),
+            };
+            out += &format!(
+                "\x1b[{color}m[{name}]\x1b[0m {}\n\n",
+                truncate_chars(&text, 300)
+            );
+        }
+        out
+    }
+}
+
+fn truncate_chars(s: &str, max: usize) -> String {
+    match s.char_indices().nth(max) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_string(),
+    }
+}
+
+pub fn run(model: &mut Model) -> Result<()> {
+    let l = lang();
+    loop {
+        if model.total() == 0 {
+            println!("{}", l.no_sessions_left());
+            return Ok(());
+        }
+        let options = SkimOptionsBuilder::default()
+            .multi(true)
+            .no_sort(true) // keep project groups and recency order while filtering
+            .layout(TuiLayout::Reverse)
+            .height("100%")
+            .prompt(l.search_prompt())
+            .header(format!("{} │ {}", model.summary_line(), l.fuzzy_keys()))
+            .preview("")
+            .preview_window("right:50%:wrap")
+            .build()
+            .map_err(|e| anyhow!("skim options: {e}"))?;
+
+        let (tx, rx): (SkimItemSender, SkimItemReceiver) = unbounded();
+        tx.send(rows(model))
+            .map_err(|e| anyhow!("skim send: {e}"))?;
+        drop(tx);
+
+        let output = Skim::run_with(options, Some(rx)).map_err(|e| anyhow!("skim: {e}"))?;
+        if output.is_abort {
+            return Ok(());
+        }
+        // Enter without Tab-selecting anything means "the highlighted line".
+        let mut chosen = output.selected_items;
+        if chosen.is_empty() {
+            chosen.extend(output.current);
+        }
+        let ids: Vec<String> = chosen
+            .iter()
+            .filter_map(|m| m.downcast_item::<SessionRow>())
+            .map(|r| r.id.clone())
+            .collect();
+        if ids.is_empty() {
+            continue; // only group headers were picked
+        }
+        let picked: Vec<&Session> = model
+            .groups
+            .iter()
+            .flat_map(|g| &g.sessions)
+            .filter(|s| ids.contains(&s.id))
+            .collect();
+
+        match confirm_and_delete(model, &picked)? {
+            Outcome::Quit => return Ok(()),
+            Outcome::Unchanged | Outcome::Deleted => {}
+        }
+        match prompt(l.return_prompt())? {
+            None => return Ok(()),
+            Some(a) if a.trim().eq_ignore_ascii_case("q") => return Ok(()),
+            Some(_) => model.reload()?,
+        }
+    }
+}
+
+fn rows(model: &Model) -> Vec<Arc<dyn SkimItem>> {
+    let mut rows: Vec<Arc<dyn SkimItem>> = Vec::new();
+    for g in &model.groups {
+        let project = project_label(g);
+        if model.all {
+            rows.push(Arc::new(HeaderRow {
+                text: lang().group_header(&project, g.sessions.len()),
+            }));
+        }
+        for s in &g.sessions {
+            // In all-projects mode the project name is part of the line so it can be searched.
+            let text = if model.all {
+                format!(
+                    "{}  [{}]",
+                    session_columns(model, s, 200),
+                    truncate(&project, 30)
+                )
+            } else {
+                session_columns(model, s, 200)
+            };
+            rows.push(Arc::new(SessionRow {
+                id: s.id.clone(),
+                text,
+                path: s.path.clone(),
+                title: display_title(s).to_string(),
+                project: project.clone(),
+            }));
+        }
+    }
+    rows
+}
