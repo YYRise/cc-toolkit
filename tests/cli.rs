@@ -120,3 +120,37 @@ fn version_flags() {
         );
     }
 }
+
+#[test]
+fn lang_flag_overrides_locale() {
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd = cwd.path().canonicalize().unwrap();
+    let config = fixture(&cwd, 1);
+    let run = |args: &[&str]| {
+        let out = cck(config.path(), &cwd)
+            .env("CCK_LANG", "zh")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(run(&["--lang", "en"]).contains("1 session"));
+    assert!(run(&["--lang=zh"]).contains("1 个会话"));
+}
+
+#[test]
+fn help_follows_language() {
+    let help = |lang: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_cck"))
+            .args(["--lang", lang, "sessions", "--help"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(help("zh").contains("用法: cck sessions"));
+    assert!(help("zh").contains("用编号菜单"));
+    assert!(help("en").contains("Usage: cck sessions"));
+    assert!(help("en").contains("numbered menu"));
+}

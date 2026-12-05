@@ -1,6 +1,6 @@
 //! UI language: Chinese or English, following the system locale.
 //!
-//! Detection order: `CCK_LANG` (explicit override) > `LC_ALL` > `LC_MESSAGES` > `LANG`,
+//! Detection order: `--lang` > `CCK_LANG` > `LC_ALL` > `LC_MESSAGES` > `LANG`,
 //! then on macOS the first entry of `AppleLanguages`. Anything starting with `zh` is
 //! Chinese; everything else (including unset) is English.
 
@@ -17,6 +17,22 @@ static LANG: OnceLock<Lang> = OnceLock::new();
 /// The UI language for this process, detected once on first use.
 pub fn lang() -> Lang {
     *LANG.get_or_init(detect)
+}
+
+/// Fixes the language before first use: `explicit` (from `--lang`) wins over detection.
+pub fn init(explicit: Option<Lang>) -> Lang {
+    *LANG.get_or_init(|| explicit.unwrap_or_else(detect))
+}
+
+impl Lang {
+    /// Parses the `--lang` value: exactly `zh` or `en`.
+    pub fn from_flag(value: &str) -> Option<Lang> {
+        match value {
+            "zh" => Some(Lang::Zh),
+            "en" => Some(Lang::En),
+            _ => None,
+        }
+    }
 }
 
 fn detect() -> Lang {
@@ -257,6 +273,64 @@ impl Lang {
     }
 }
 
+/// Command-line help text (`cck --help`).
+impl Lang {
+    pub fn help_template(self) -> &'static str {
+        self.pick(
+            "{before-help}{about-with-newline}\n用法: {usage}\n\n{all-args}{after-help}",
+            "{before-help}{about-with-newline}\n{usage-heading} {usage}\n\n{all-args}{after-help}",
+        )
+    }
+    pub fn help_options(self) -> &'static str {
+        self.pick("选项", "Options")
+    }
+    pub fn help_commands(self) -> &'static str {
+        self.pick("命令", "Commands")
+    }
+    pub fn help_about(self) -> &'static str {
+        self.pick(
+            "Claude Code 工具集：浏览、搜索和删除本地的 Claude Code 会话",
+            "Claude Code toolkit: browse, search and delete local Claude Code sessions",
+        )
+    }
+    pub fn help_sessions(self) -> &'static str {
+        self.pick(
+            "浏览、搜索和删除本地会话（/resume 列出的那些）[简写: s]",
+            "Browse, search and delete local sessions (what /resume lists) [alias: s]",
+        )
+    }
+    pub fn help_all_projects(self) -> &'static str {
+        self.pick(
+            "列出所有项目的会话，按项目分组",
+            "List sessions of every project, grouped by project",
+        )
+    }
+    pub fn help_menu(self) -> &'static str {
+        self.pick(
+            "用编号菜单代替模糊搜索界面",
+            "Use the numbered menu instead of the fuzzy finder",
+        )
+    }
+    pub fn help_list(self) -> &'static str {
+        self.pick(
+            "只打印列表就退出（输出不是终端时默认如此）",
+            "Print the list and exit (also the default when output is not a terminal)",
+        )
+    }
+    pub fn help_lang(self) -> &'static str {
+        self.pick(
+            "界面语言：zh 或 en（默认跟随系统）",
+            "UI language: zh or en (default: follow the system)",
+        )
+    }
+    pub fn help_version(self) -> &'static str {
+        self.pick("打印版本号", "Print version")
+    }
+    pub fn help_help(self) -> &'static str {
+        self.pick("打印帮助", "Print help")
+    }
+}
+
 fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -276,6 +350,14 @@ mod tests {
         assert_eq!(parse_locale("C"), None);
         assert_eq!(parse_locale("C.UTF-8"), None);
         assert_eq!(parse_locale("POSIX"), None);
+    }
+
+    #[test]
+    fn flag_values() {
+        assert_eq!(Lang::from_flag("zh"), Some(Lang::Zh));
+        assert_eq!(Lang::from_flag("en"), Some(Lang::En));
+        assert_eq!(Lang::from_flag("zh_CN"), None);
+        assert_eq!(Lang::from_flag(""), None);
     }
 
     #[test]

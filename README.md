@@ -12,7 +12,7 @@ English | [简体中文](README.zh-CN.md)
 - **Numbered menu** (`--menu`) — pick by number or range (`3 5 10-12`), `/word` to filter. Works in any terminal.
 - **All projects at once** (`--all-projects`) — grouped by project, most recently active first, labelled with each project's real directory.
 - **Safe by default** — running sessions are marked and never deleted; every delete lists what will go and asks `[y/N]` (default No); nothing is deleted when output is piped.
-- **Chinese / English UI**, following the system locale.
+- **Chinese / English UI** (including `--help`), following the system locale; switch with `--lang`.
 - A single self-contained binary for macOS and Linux, no runtime dependencies. Loads 150 sessions (1.6 GB of transcripts) in under a second.
 
 ## Install
@@ -37,6 +37,8 @@ cck sessions            # sessions of the project in the current directory (alia
 cck s -a                # every project, grouped by project
 cck s -m                # numbered menu instead of the fuzzy finder
 cck s -l                # print the list and exit (default when output is not a terminal)
+cck --lang en s         # English UI for this run (zh or en)
+cck -v                  # version
 ```
 
 Fuzzy finder keys:
@@ -85,7 +87,7 @@ Safety rules: a session is skipped if a live Claude Code process has it open (ch
 | `CLAUDE_CONFIG_DIR` | Claude Code data directory (default `~/.claude`), same as Claude Code itself |
 | `CCK_LANG` | force the UI language: `zh` or `en` |
 
-Without `CCK_LANG`, the language comes from `LC_ALL`, `LC_MESSAGES`, then `LANG` (and on macOS the system language list): `zh*` shows Chinese, anything else English.
+The `--lang zh|en` option overrides `CCK_LANG` for one run. Without either, the language comes from `LC_ALL`, `LC_MESSAGES`, then `LANG` (and on macOS the system language list): `zh*` shows Chinese, anything else English.
 
 ## Compatibility
 

@@ -4,49 +4,104 @@ mod text;
 mod ui;
 
 use anyhow::Result;
-use clap::{Parser, Subcommand};
+use clap::{Arg, ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand};
 use claude::session::encode_project_dir;
-use i18n::lang;
+use i18n::{Lang, lang};
+use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-/// Claude Code toolkit.
+// Help text lives in `i18n` (see `localized_command`) so `--help` follows the UI language.
 #[derive(Parser)]
-#[command(name = "cck", version, about, disable_version_flag = true)]
+#[command(name = "cck", version, disable_version_flag = true)]
 struct Cli {
-    /// Print version
-    #[arg(short = 'v', long, short_alias = 'V', action = clap::ArgAction::Version)]
+    #[arg(short = 'v', long, short_alias = 'V', action = ArgAction::Version)]
     version: (),
+    /// Parsed again here only for validation; the value is read early by `lang_flag`.
+    #[arg(long, global = true, value_name = "LANG", value_parser = ["zh", "en"], hide_possible_values = true)]
+    lang: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Browse, search and delete local sessions (what /resume lists)
-    #[command(visible_alias = "s")]
+    #[command(alias = "s")]
     Sessions(SessionsArgs),
 }
 
 #[derive(clap::Args)]
 struct SessionsArgs {
-    /// List sessions of every project, grouped by project
     #[arg(short, long)]
     all_projects: bool,
-    /// Use the numbered menu instead of the fuzzy finder
     #[arg(short, long, conflicts_with = "list")]
     menu: bool,
-    /// Print the list and exit (also the default when output is not a terminal)
     #[arg(short, long)]
     list: bool,
 }
 
 fn main() -> Result<()> {
     reset_sigpipe();
-    let cli = Cli::parse();
+    // The language must be known before clap renders help or errors, i.e. before parsing.
+    let l = i18n::init(lang_flag(std::env::args_os()));
+    let matches = localized_command(l).get_matches();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     match cli.command {
         Command::Sessions(args) => sessions(args),
     }
+}
+
+/// Finds `--lang zh|en` or `--lang=zh|en` before the full parse. Invalid values are
+/// ignored here and reported by clap.
+fn lang_flag(args: impl IntoIterator<Item = OsString>) -> Option<Lang> {
+    let mut args = args.into_iter().skip(1);
+    while let Some(arg) = args.next() {
+        let arg = arg.to_string_lossy();
+        if arg == "--" {
+            break;
+        }
+        if arg == "--lang" {
+            return args
+                .next()
+                .and_then(|v| Lang::from_flag(&v.to_string_lossy()));
+        }
+        if let Some(v) = arg.strip_prefix("--lang=") {
+            return Lang::from_flag(v);
+        }
+    }
+    None
+}
+
+/// The clap command with help text, headings and the help flag in language `l`.
+fn localized_command(l: Lang) -> clap::Command {
+    let common = |c: clap::Command| {
+        c.help_template(l.help_template())
+            .subcommand_help_heading(l.help_commands())
+            .disable_help_flag(true)
+            .arg(
+                Arg::new("help")
+                    .short('h')
+                    .long("help")
+                    .action(ArgAction::Help)
+                    .help(l.help_help())
+                    .display_order(100),
+            )
+            .mut_args(|a| a.help_heading(l.help_options()))
+    };
+    let root = Cli::command()
+        .about(l.help_about())
+        .disable_help_subcommand(true)
+        .mut_arg("version", |a| a.help(l.help_version()))
+        .mut_arg("lang", |a| a.help(l.help_lang()).display_order(90))
+        .mut_subcommand("sessions", |s| {
+            common(
+                s.about(l.help_sessions())
+                    .mut_arg("all_projects", |a| a.help(l.help_all_projects()))
+                    .mut_arg("menu", |a| a.help(l.help_menu()))
+                    .mut_arg("list", |a| a.help(l.help_list())),
+            )
+        });
+    common(root)
 }
 
 /// Rust ignores SIGPIPE, so printing into a closed pipe (`cck s -l | head`) makes
@@ -99,5 +154,34 @@ fn same_dir(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(x), Ok(y)) => x == y,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flag(args: &[&str]) -> Option<Lang> {
+        lang_flag(
+            std::iter::once("cck")
+                .chain(args.iter().copied())
+                .map(OsString::from),
+        )
+    }
+
+    #[test]
+    fn lang_flag_forms() {
+        assert_eq!(flag(&["--lang", "en", "s"]), Some(Lang::En));
+        assert_eq!(flag(&["s", "-l", "--lang=zh"]), Some(Lang::Zh));
+        assert_eq!(flag(&["--lang", "fr"]), None);
+        assert_eq!(flag(&["--lang"]), None);
+        assert_eq!(flag(&["--", "--lang", "en"]), None);
+        assert_eq!(flag(&["s"]), None);
+    }
+
+    #[test]
+    fn commands_are_valid() {
+        localized_command(Lang::Zh).debug_assert();
+        localized_command(Lang::En).debug_assert();
     }
 }
