@@ -39,9 +39,19 @@ struct SessionsArgs {
 }
 
 fn main() -> Result<()> {
+    reset_sigpipe();
     let cli = Cli::parse();
     match cli.command {
         Command::Sessions(args) => sessions(args),
+    }
+}
+
+/// Rust ignores SIGPIPE, so printing into a closed pipe (`cck s -l | head`) makes
+/// `println!` panic. Restore the default action: exit quietly like other Unix tools.
+fn reset_sigpipe() {
+    // SAFETY: called once at startup before any other threads exist.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
 }
 
