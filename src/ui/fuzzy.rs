@@ -8,7 +8,7 @@ use super::{
 use crate::claude::parse::{Role, preview_messages};
 use crate::claude::session::Session;
 use crate::i18n::lang;
-use crate::text::{human_size, truncate};
+use crate::text::human_size;
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, Local};
 use ratatui::style::{Color, Modifier, Style};
@@ -46,8 +46,12 @@ impl SkimItem for HeaderRow {
 /// One session line. Owns its data because skim needs `'static` items.
 struct SessionRow {
     id: String,
-    /// What is shown and searched: time, size, id, [project], title, running mark.
+    /// What is searched: time, size, id, title, running mark and, in all-projects mode,
+    /// the project name.
     text: String,
+    /// How many leading chars of `text` are shown. The project name is searchable but
+    /// hidden, since the group header above already names the project.
+    shown: usize,
     path: PathBuf,
     title: String,
     project: String,
@@ -64,7 +68,7 @@ impl SkimItem for SessionRow {
         let base = ctx.base_style;
         // Let skim highlight the search matches on the full text first: it maps match
         // positions onto this exact string, so it must not be shortened beforehand.
-        let line = ctx.to_line(Cow::Borrowed(&self.text));
+        let line = take_chars(ctx.to_line(Cow::Borrowed(&self.text)), self.shown);
         match self.mark {
             Some((start, end)) if no_color_unset() => restyle_chars(line, start, end, |st| {
                 // Keep search-match highlighting; color only the unmatched characters.
@@ -147,6 +151,28 @@ fn restyle_chars<'a>(
             i = j;
         }
         pos += chars.len();
+    }
+    out
+}
+
+/// Keeps the first `n` chars of `line`, dropping the rest with their styles.
+fn take_chars(line: Line<'_>, n: usize) -> Line<'_> {
+    let mut out = Line::default().style(line.style);
+    out.alignment = line.alignment;
+    let mut left = n;
+    for span in line.spans {
+        if left == 0 {
+            break;
+        }
+        let count = span.content.chars().count();
+        if count <= left {
+            left -= count;
+            out.push_span(span);
+        } else {
+            let head: String = span.content.chars().take(left).collect();
+            out.push_span(Span::styled(head, span.style));
+            left = 0;
+        }
     }
     out
 }
@@ -234,15 +260,18 @@ fn rows(model: &Model) -> Vec<Arc<dyn SkimItem>> {
                 let end = columns.chars().count();
                 (end - running_mark().chars().count(), end)
             });
-            // In all-projects mode the project name is part of the line so it can be searched.
+            let shown = columns.chars().count();
+            // In all-projects mode the project name is appended so it can be searched;
+            // `display` hides it.
             let text = if model.all {
-                format!("{columns}  [{}]", truncate(&project, 30))
+                format!("{columns}  {project}")
             } else {
                 columns
             };
             rows.push(Arc::new(SessionRow {
                 id: s.id.clone(),
                 text,
+                shown,
                 path: s.path.clone(),
                 title: display_title(s).to_string(),
                 project: project.clone(),
@@ -295,5 +324,21 @@ mod tests {
         assert_eq!(style_of('行'), running_style());
         assert_eq!(style_of('中'), running_style());
         assert_eq!(style_of('['), base);
+    }
+
+    #[test]
+    fn take_chars_keeps_styles_and_cuts_inside_a_span() {
+        let red = Style::default().fg(Color::Red);
+        let line = Line::from(vec![
+            Span::raw("ab"),
+            Span::styled("运行中", red),
+            Span::raw("xy"),
+        ]);
+        let cut = take_chars(line.clone(), 4);
+        let text: String = cut.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, "ab运行");
+        assert_eq!(cut.spans[1].style, red);
+        assert_eq!(take_chars(line.clone(), 0).spans.len(), 0);
+        assert_eq!(take_chars(line, 99).spans.len(), 3);
     }
 }
