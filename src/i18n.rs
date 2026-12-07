@@ -603,6 +603,23 @@ impl Lang {
             "Browse, search, resume and delete local sessions (what /resume lists) [alias: s]",
         )
     }
+    /// Examples and a pointer to the key help, after the commands in `cck --help`.
+    pub fn help_root_after(self) -> &'static str {
+        self.pick(
+            "常用:
+  cck s        当前目录所属项目的会话
+  cck s -a     所有项目的会话（Ctrl-S 按大小排序，找出最占空间的）
+  cck t        后台会话和后台命令
+
+各界面的按键说明: cck s --help、cck t --help",
+            "Examples:
+  cck s        sessions of the project in the current directory
+  cck s -a     sessions of every project (Ctrl-S sorts by size to find the biggest)
+  cck t        background sessions and commands
+
+Keys of each screen: cck s --help, cck t --help",
+        )
+    }
     /// Keys of the session finder, after the options in `cck sessions --help`.
     pub fn help_sessions_keys(self) -> &'static str {
         self.pick(

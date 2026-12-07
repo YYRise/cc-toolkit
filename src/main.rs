@@ -102,6 +102,7 @@ fn localized_command(l: Lang) -> clap::Command {
     };
     let root = Cli::command()
         .about(l.help_about())
+        .after_help(l.help_root_after())
         .disable_help_subcommand(true)
         .mut_arg("version", |a| a.help(l.help_version()))
         .mut_arg("lang", |a| a.help(l.help_lang()).display_order(90))
