@@ -147,8 +147,8 @@ pub fn running_mark() -> String {
     format!("● {}", lang().running())
 }
 
-/// Bold red, for the running mark.
-const RUNNING_ANSI: &str = "\x1b[1;31m";
+/// Bold green, for the running mark (a live session you can resume).
+const RUNNING_ANSI: &str = "\x1b[1;32m";
 const RESET_ANSI: &str = "\x1b[0m";
 
 /// Whether to color plain stdout output: only on a terminal, and not when `NO_COLOR`
@@ -162,7 +162,7 @@ pub fn no_color_unset() -> bool {
     std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
 }
 
-/// `MM-DD HH:MM   SIZE  ID8  title  ● running`. With `color`, the mark is bold red.
+/// `MM-DD HH:MM   SIZE  ID8  title  ● running`. With `color`, the mark is bold green.
 pub fn session_columns(model: &Model, s: &Session, title_width: usize, color: bool) -> String {
     let mark = match (model.is_running(s), color) {
         (false, _) => String::new(),

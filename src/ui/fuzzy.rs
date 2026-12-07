@@ -666,7 +666,7 @@ mod tests {
     use skim::Matches;
 
     #[test]
-    fn running_mark_is_red_but_matches_stay_highlighted() {
+    fn running_mark_is_green_but_matches_stay_highlighted() {
         let base = Style::default();
         let matched = Style::default().fg(Color::Cyan);
         let ctx = DisplayContext {
@@ -717,32 +717,32 @@ mod tests {
 
     #[test]
     fn take_chars_keeps_styles_and_cuts_inside_a_span() {
-        let red = Style::default().fg(Color::Red);
+        let green = Style::default().fg(Color::Green);
         let line = Line::from(vec![
             Span::raw("ab"),
-            Span::styled("运行中", red),
+            Span::styled("运行中", green),
             Span::raw("xy"),
         ]);
         let cut = take_chars(line.clone(), 4);
         let text: String = cut.spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(text, "ab运行");
-        assert_eq!(cut.spans[1].style, red);
+        assert_eq!(cut.spans[1].style, green);
         assert_eq!(take_chars(line.clone(), 0).spans.len(), 0);
         assert_eq!(take_chars(line, 99).spans.len(), 3);
     }
 
     #[test]
     fn skip_chars_keeps_styles_and_cuts_inside_a_span() {
-        let red = Style::default().fg(Color::Red);
+        let green = Style::default().fg(Color::Green);
         let line = Line::from(vec![
             Span::raw("ab"),
-            Span::styled("运行中", red),
+            Span::styled("运行中", green),
             Span::raw("cd"),
         ]);
         let cut = skip_chars(line.clone(), 3);
         let text: String = cut.spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(text, "行中cd");
-        assert_eq!(cut.spans[0].style, red);
+        assert_eq!(cut.spans[0].style, green);
         assert_eq!(skip_chars(line.clone(), 0).spans.len(), 3);
         assert_eq!(skip_chars(line, 99).spans.len(), 0);
     }
