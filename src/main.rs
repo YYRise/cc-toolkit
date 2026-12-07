@@ -1,4 +1,5 @@
 mod claude;
+mod favorites;
 mod i18n;
 mod text;
 mod ui;
@@ -157,6 +158,10 @@ fn sessions(args: SessionsArgs) -> Result<()> {
         let dir = config.join("projects").join(encode_project_dir(&cwd));
         eprintln!("{}", lang().no_sessions_here(&dir.display().to_string()));
         std::process::exit(1);
+    }
+    if let Some(err) = model.favorites.problem() {
+        let path = model.favorites.path().display().to_string();
+        eprintln!("{}", lang().favorites_unreadable(&path, err));
     }
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     if args.list || !interactive {

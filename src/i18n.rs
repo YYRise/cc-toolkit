@@ -149,6 +149,64 @@ impl Lang {
         }
     }
     /// Counts plus the sort order, for the plain list and the menu.
+    pub fn favorites_group(self) -> &'static str {
+        self.pick("★ 收藏", "★ Favorites")
+    }
+    /// Hidden searchable word on favorite rows.
+    pub fn favorite_word(self) -> &'static str {
+        self.pick("收藏 favorite", "favorite")
+    }
+    pub fn preview_favorite(self) -> &'static str {
+        self.pick("收藏", "Favorite")
+    }
+    /// When Claude Code's cleanup may delete a favorite, estimated from its last change.
+    pub fn favorite_expiry(self, days: i64, period: u64) -> String {
+        match (self, days > 0) {
+            (Lang::Zh, true) => format!(
+                "约 {days} 天后会被 Claude Code 自动清理（cleanupPeriodDays = {period}，按最后修改时间估算）"
+            ),
+            (Lang::Zh, false) => {
+                format!("已超过 {period} 天没有活动，下次 Claude Code 自动清理时可能被删除")
+            }
+            (Lang::En, true) => format!(
+                "Claude Code's cleanup may delete it in about {days} day{} (cleanupPeriodDays = {period}, from its last change)",
+                plural(days.unsigned_abs() as usize)
+            ),
+            (Lang::En, false) => {
+                format!("Idle for over {period} days: Claude Code's next cleanup may delete it")
+            }
+        }
+    }
+    pub fn keep_longer_hint(self) -> &'static str {
+        self.pick(
+            "想长期保留：在 ~/.claude/settings.json 里把 cleanupPeriodDays 调大，如 3650",
+            "To keep sessions longer, raise cleanupPeriodDays in ~/.claude/settings.json, e.g. 3650",
+        )
+    }
+    pub fn deleting_favorites(self, n: usize) -> String {
+        match self {
+            Lang::Zh => format!("注意：其中 {n} 个是收藏的会话（标 ★）"),
+            Lang::En => format!(
+                "Note: {n} of them {} favorite{} (marked ★)",
+                if n == 1 { "is a" } else { "are" },
+                plural(n)
+            ),
+        }
+    }
+    pub fn favorites_save_failed(self, err: &str) -> String {
+        match self {
+            Lang::Zh => format!("收藏没有保存：{err}"),
+            Lang::En => format!("Favorites not saved: {err}"),
+        }
+    }
+    pub fn favorites_unreadable(self, path: &str, err: &str) -> String {
+        match self {
+            Lang::Zh => format!("读不了收藏文件 {path}（{err}），这次不显示收藏；文件不会被改动"),
+            Lang::En => format!(
+                "Cannot read the favorites file {path} ({err}); favorites are not shown and the file is left untouched"
+            ),
+        }
+    }
     pub fn usage(self, size: &str) -> String {
         match self {
             Lang::Zh => format!("占用 {size}"),
@@ -185,16 +243,16 @@ impl Lang {
     pub fn fuzzy_keys(self, content: bool) -> &'static str {
         match (self, content) {
             (Lang::Zh, false) => {
-                "Enter 恢复  Ctrl-F 分叉恢复  Ctrl-Y 复制命令  Ctrl-T 搜内容\nTab 多选  Ctrl-X 删除  Ctrl-S 按时间/大小排序  Esc 退出"
+                "Enter 恢复  Ctrl-F 分叉恢复  Ctrl-Y 复制命令  Ctrl-T 搜内容\nTab 多选  Ctrl-O 收藏  Ctrl-X 删除  Ctrl-S 排序  Esc 退出"
             }
             (Lang::Zh, true) => {
-                "Enter 恢复  Ctrl-F 分叉恢复  Ctrl-Y 复制命令  Ctrl-T 搜标题\nTab 多选  Ctrl-X 删除  Esc 退出"
+                "Enter 恢复  Ctrl-F 分叉恢复  Ctrl-Y 复制命令  Ctrl-T 搜标题\nTab 多选  Ctrl-O 收藏  Ctrl-X 删除  Esc 退出"
             }
             (Lang::En, false) => {
-                "Enter resume  Ctrl-F fork  Ctrl-Y copy command  Ctrl-T full text\nTab select  Ctrl-X delete  Ctrl-S sort by time/size  Esc quit"
+                "Enter resume  Ctrl-F fork  Ctrl-Y copy command  Ctrl-T full text\nTab select  Ctrl-O favorite  Ctrl-X delete  Ctrl-S sort  Esc quit"
             }
             (Lang::En, true) => {
-                "Enter resume  Ctrl-F fork  Ctrl-Y copy command  Ctrl-T titles\nTab select  Ctrl-X delete  Esc quit"
+                "Enter resume  Ctrl-F fork  Ctrl-Y copy command  Ctrl-T titles\nTab select  Ctrl-O favorite  Ctrl-X delete  Esc quit"
             }
         }
     }
@@ -608,13 +666,13 @@ impl Lang {
         self.pick(
             "常用:
   cck s        当前目录所属项目的会话
-  cck s -a     所有项目的会话（Ctrl-S 按大小排序，找出最占空间的）
+  cck s -a     所有项目的会话（Ctrl-O 收藏，Ctrl-S 按大小排序）
   cck t        后台会话和后台命令
 
 各界面的按键说明: cck s --help、cck t --help",
             "Examples:
   cck s        sessions of the project in the current directory
-  cck s -a     sessions of every project (Ctrl-S sorts by size to find the biggest)
+  cck s -a     sessions of every project (Ctrl-O favorite, Ctrl-S sort by size)
   cck t        background sessions and commands
 
 Keys of each screen: cck s --help, cck t --help",
@@ -629,6 +687,8 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-Y  复制恢复命令
   Ctrl-T  切换搜标题 / 搜对话内容
   Ctrl-S  切换按时间 / 按大小排序（大小 = 删除后能释放的空间）
+  Ctrl-O  收藏 / 取消收藏；收藏的会话排在最上面。Claude Code 仍会按
+          cleanupPeriodDays（默认 30 天）自动清理不活跃的会话，收藏也不例外
   Tab     多选
   Ctrl-X  删除选中的会话，先列出清单并询问 [y/N]；运行中的会话不会被删；
           记录已不存在的残留也会列出并一起清理
@@ -639,6 +699,8 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-Y  copy the resume command
   Ctrl-T  switch between searching titles and message text
   Ctrl-S  switch between sorting by time and by size (size = what deleting frees)
+  Ctrl-O  mark / unmark as favorite; favorites are listed first. Claude Code still
+          deletes idle sessions after cleanupPeriodDays (default 30), favorites too
   Tab     select several
   Ctrl-X  delete the selected sessions after listing them and asking [y/N];
           running sessions are never deleted; leftovers of sessions whose

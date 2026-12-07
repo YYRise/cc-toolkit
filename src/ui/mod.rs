@@ -7,9 +7,10 @@ pub mod tasks;
 pub mod theme;
 
 use crate::claude::delete::{delete_orphans, delete_sessions, find_orphans};
-use crate::claude::home_dir;
 use crate::claude::running::running_session_ids;
 use crate::claude::session::{self, Group, Scope, Session};
+use crate::claude::{cleanup_period_days, home_dir};
+use crate::favorites::{self, Favorites};
 use crate::i18n::lang;
 use crate::text::{human_size, pad_left, pad_right, short_time, truncate};
 use anyhow::Result;
@@ -25,6 +26,17 @@ pub struct Model {
     pub groups: Vec<Group>,
     pub running: HashSet<String>,
     pub sort: Sort,
+    pub favorites: Favorites,
+    /// Claude Code's `cleanupPeriodDays`.
+    pub cleanup_days: u64,
+}
+
+/// What a block of the list is headed by.
+#[derive(Clone, Copy)]
+pub enum Heading<'a> {
+    /// Favorite sessions of every project shown, newest first, above everything else.
+    Favorites,
+    Project(&'a Group),
 }
 
 /// Order of the session list.
@@ -39,12 +51,14 @@ pub enum Sort {
 impl Model {
     pub fn load(config: PathBuf, cwd: PathBuf, all: bool) -> Result<Self> {
         let mut model = Model {
+            cleanup_days: cleanup_period_days(&config),
             config,
             cwd,
             all,
             groups: Vec::new(),
             running: HashSet::new(),
             sort: Sort::Time,
+            favorites: Favorites::load(&favorites::default_path()),
         };
         model.reload()?;
         Ok(model)
@@ -58,6 +72,7 @@ impl Model {
         };
         self.groups = session::group_by_project(session::load(&self.config, &scope)?);
         self.running = running_session_ids(&self.config);
+        self.reload_favorites();
         Ok(())
     }
 
@@ -74,18 +89,67 @@ impl Model {
             .sum()
     }
 
-    /// Every session with its group, in the current sort order.
-    pub fn ordered(&self) -> Vec<(&Session, &Group)> {
-        let mut all: Vec<(&Session, &Group)> = self
+    /// Re-reads the favorites file (after Ctrl-O, or a change by another cck).
+    pub fn reload_favorites(&mut self) {
+        self.favorites = Favorites::load(self.favorites.path());
+    }
+
+    pub fn is_favorite(&self, s: &Session) -> bool {
+        self.favorites.contains(&s.id)
+    }
+
+    /// The list by time: favorites first, then each project's other sessions.
+    pub fn sections(&self) -> Vec<(Heading<'_>, Vec<(&Session, &Group)>)> {
+        let mut favorites: Vec<(&Session, &Group)> = self
             .groups
             .iter()
             .flat_map(|g| g.sessions.iter().map(move |s| (s, g)))
+            .filter(|(s, _)| self.is_favorite(s))
             .collect();
-        if self.sort == Sort::Size {
-            // Stable: equal sizes keep their recency order.
-            all.sort_by_key(|(s, _)| std::cmp::Reverse(s.total_size()));
+        favorites.sort_by_key(|(s, _)| std::cmp::Reverse(s.modified));
+        let mut out = Vec::new();
+        if !favorites.is_empty() {
+            out.push((Heading::Favorites, favorites));
         }
-        all
+        for g in &self.groups {
+            let rest: Vec<(&Session, &Group)> = g
+                .sessions
+                .iter()
+                .filter(|s| !self.is_favorite(s))
+                .map(|s| (s, g))
+                .collect();
+            if !rest.is_empty() {
+                out.push((Heading::Project(g), rest));
+            }
+        }
+        out
+    }
+
+    /// Every session with its group, in the current sort order. By size it is one flat
+    /// list (favorites get no special place: this view is for finding what is big).
+    pub fn ordered(&self) -> Vec<(&Session, &Group)> {
+        match self.sort {
+            Sort::Time => self.sections().into_iter().flat_map(|(_, v)| v).collect(),
+            Sort::Size => {
+                let mut all: Vec<(&Session, &Group)> = self
+                    .groups
+                    .iter()
+                    .flat_map(|g| g.sessions.iter().map(move |s| (s, g)))
+                    .collect();
+                // Stable: equal sizes keep their recency order.
+                all.sort_by_key(|(s, _)| std::cmp::Reverse(s.total_size()));
+                all
+            }
+        }
+    }
+
+    /// Whole days until Claude Code's cleanup may delete `s`, counted from its last
+    /// change. Zero or less: it may go at the next cleanup.
+    pub fn days_left(&self, s: &Session) -> i64 {
+        let idle = std::time::SystemTime::now()
+            .duration_since(s.modified)
+            .map_or(0, |d| d.as_secs() / 86_400);
+        self.cleanup_days as i64 - idle as i64
     }
 
     /// A session on screen and its group.
@@ -169,12 +233,22 @@ pub fn print_list(model: &Model) {
     println!("{}", model.summary_line());
     println!();
     println!("  {}", column_header());
-    for g in &model.groups {
+    for (heading, sessions) in model.sections() {
+        let favorites = matches!(heading, Heading::Favorites);
         if model.all {
-            println!("  {}", l.group_header(&project_label(g), g.sessions.len()));
+            let label = match heading {
+                Heading::Favorites => l.favorites_group().to_string(),
+                Heading::Project(g) => project_label(g),
+            };
+            println!("  {}", l.group_header(&label, sessions.len()));
         }
-        for s in &g.sessions {
-            println!("  {}", session_columns(model, s, 60, color));
+        for (s, g) in sessions {
+            let mut line = session_columns(model, s, 60, color);
+            // Favorites of several projects share a block: name each one's project.
+            if favorites && model.all {
+                line += &format!("  · {}", project_label(g));
+            }
+            println!("  {line}");
         }
     }
 }
@@ -210,20 +284,36 @@ pub fn no_color_unset() -> bool {
     std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
 }
 
-/// `MM-DD HH:MM   SIZE  ID8  title  ● running`. With `color`, the mark is bold green.
+/// `MM-DD HH:MM   SIZE  ID8  [★ ]title  ● running`. With `color`, the marks are colored.
 pub fn session_columns(model: &Model, s: &Session, title_width: usize, color: bool) -> String {
     let mark = match (model.is_running(s), color) {
         (false, _) => String::new(),
         (true, false) => format!("  {}", running_mark()),
         (true, true) => format!("  {RUNNING_ANSI}{}{RESET_ANSI}", running_mark()),
     };
+    let star = match (model.is_favorite(s), color) {
+        (false, _) => "",
+        (true, false) => "★ ",
+        (true, true) => "\x1b[38;5;220m★\x1b[0m ",
+    };
     format!(
-        "{}  {}  {}  {}{mark}",
+        "{}  {}  {}  {star}{}{mark}",
         short_time(s.modified),
         pad_left(&human_size(s.total_size()), 6),
         &s.id[..8],
         truncate(display_title(s), title_width)
     )
+}
+
+/// Loads the favorites file afresh, applies `f`, saves if `f` says something changed.
+/// Starting from the file (not the copy in the model) keeps changes another cck made
+/// meanwhile.
+pub fn update_favorites(model: &Model, f: impl FnOnce(&mut Favorites) -> bool) -> Result<()> {
+    let mut fav = Favorites::load(model.favorites.path());
+    if f(&mut fav) {
+        fav.save()?;
+    }
+    Ok(())
 }
 
 /// What happened after the user picked sessions to delete.
@@ -260,11 +350,16 @@ pub fn confirm_and_delete(model: &Model, picked: &[&Session]) -> Result<Outcome>
     println!("{}", l.will_delete(targets.len()));
     for s in &targets {
         println!(
-            "  {}  {}  {}",
+            "  {}  {}  {}{}",
             &s.id[..8],
             short_time(s.modified),
+            if model.is_favorite(s) { "★ " } else { "" },
             truncate(display_title(s), 56)
         );
+    }
+    let favorite_count = targets.iter().filter(|s| model.is_favorite(s)).count();
+    if favorite_count > 0 {
+        println!("{}", l.deleting_favorites(favorite_count));
     }
     let orphans = find_orphans(&model.config);
     if !orphans.is_empty() {
@@ -290,6 +385,11 @@ pub fn confirm_and_delete(model: &Model, picked: &[&Session]) -> Result<Outcome>
         "{}",
         l.deleted_report(report.deleted.len(), &human_size(report.freed_bytes))
     );
+    if favorite_count > 0
+        && let Err(e) = update_favorites(model, |fav| fav.remove(&report.deleted))
+    {
+        eprintln!("{}", l.favorites_save_failed(&format!("{e:#}")));
+    }
     if !orphans.is_empty() {
         let cleaned = delete_orphans(&model.config, &orphans);
         for (path, err) in &cleaned.failed {
@@ -347,6 +447,8 @@ mod tests {
             groups: session::group_by_project(sessions),
             running: HashSet::new(),
             sort: Sort::Time,
+            favorites: Favorites::load(Path::new("/nonexistent/cck/favorites.json")),
+            cleanup_days: 30,
         }
     }
 
@@ -367,5 +469,54 @@ mod tests {
         m.sort = Sort::Size;
         assert_eq!(ids(&m), ["mid", "old", "tie", "new"]);
         assert_eq!(m.total_bytes(), 215);
+    }
+
+    #[test]
+    fn favorites_come_first_by_time_but_not_by_size() {
+        let id = |n: u32| format!("0123abcd-0000-4000-8000-{n:012}");
+        let mut m = model(vec![
+            s(&id(1), "a", 1, 10, 0),
+            s(&id(2), "b", 2, 5, 0),
+            s(&id(3), "a", 3, 50, 0),
+            s(&id(4), "b", 4, 1, 0),
+        ]);
+        m.favorites.toggle(&[id(4), id(3)]);
+        let heads: Vec<String> = m
+            .sections()
+            .iter()
+            .map(|(h, v)| {
+                let name = match h {
+                    Heading::Favorites => "fav".to_string(),
+                    Heading::Project(g) => g.project_dir.clone(),
+                };
+                format!("{name}:{}", v.len())
+            })
+            .collect();
+        assert_eq!(heads, ["fav:2", "a:1", "b:1"]);
+        let short = |m: &Model| -> Vec<String> {
+            m.ordered()
+                .iter()
+                .map(|(s, _)| s.id[24..].to_string())
+                .collect()
+        };
+        assert_eq!(
+            short(&m),
+            [
+                "000000000003",
+                "000000000004",
+                "000000000001",
+                "000000000002"
+            ]
+        );
+        m.sort = Sort::Size;
+        assert_eq!(
+            short(&m),
+            [
+                "000000000003",
+                "000000000001",
+                "000000000002",
+                "000000000004"
+            ]
+        );
     }
 }

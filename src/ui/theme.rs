@@ -13,8 +13,12 @@ pub enum Seg {
     Time,
     Size(u64),
     Id,
-    /// Project name, in the by-size list.
+    /// Project name, in the by-size list and the favorites block.
     Project,
+    /// The ★ before a favorite's title.
+    Favorite,
+    /// Secondary text, e.g. the project after a favorite's title.
+    Note,
     Title,
     Mark,
 }
@@ -58,6 +62,8 @@ pub fn seg_style(seg: Seg) -> Style {
         Seg::Size(_) => fg(203),
         Seg::Id => fg(141),
         Seg::Project => fg(PINK),
+        Seg::Favorite => fg(220),
+        Seg::Note => fg(MUTED),
         Seg::Title => Style::default(),
         Seg::Mark => Style::default()
             .fg(Color::Green)

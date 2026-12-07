@@ -1,11 +1,11 @@
 //! Fuzzy finder UI built on skim: type to search titles (or, after Ctrl-T, the text of
-//! every message), Enter to resume, Ctrl-X to delete, Ctrl-S to sort by time or size,
-//! preview pane on the right.
+//! every message), Enter to resume, Ctrl-O to mark favorites, Ctrl-X to delete, Ctrl-S
+//! to sort by time or size, preview pane on the right.
 
 use super::theme::{self, Seg};
 use super::{
-    Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset, project_label, prompt,
-    running_mark,
+    Heading, Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset,
+    project_label, prompt, running_mark, update_favorites,
 };
 use crate::claude::parse::{Role, preview_messages};
 use crate::claude::resume;
@@ -65,6 +65,8 @@ struct SessionRow {
     path: PathBuf,
     /// Bytes of the session's data besides the transcript.
     extra: u64,
+    /// For a favorite: days until Claude Code's cleanup may delete it, and the period.
+    favorite: Option<(i64, u64)>,
     title: String,
     project: String,
     /// Char ranges of the columns in `text`, styled by the theme.
@@ -144,6 +146,14 @@ impl SessionRow {
             l.preview_project(),
             self.project
         );
+        if let Some((days, period)) = self.favorite {
+            out += &format!(
+                "\x1b[{dim}m{}\x1b[0m  \x1b[38;5;220m★\x1b[0m {}\n      \x1b[{dim}m{}\x1b[0m\n",
+                l.preview_favorite(),
+                l.favorite_expiry(days, period),
+                l.keep_longer_hint()
+            );
+        }
         out += &format!("\x1b[{dim}m────────────────────────────────────────\x1b[0m\n");
         let messages = File::open(&self.path)
             .and_then(|f| preview_messages(BufReader::new(f), 30))
@@ -276,13 +286,15 @@ enum Act {
     Delete,
     SwitchMode,
     Sort,
+    Favorite,
 }
 
 /// Keys besides Enter. Each closes skim and reports itself through `accept(<key>)`.
 /// Ctrl-D and Ctrl-G stay skim's "quit", so muscle memory never deletes anything.
-const KEY_BINDS: [(&str, Act); 5] = [
+const KEY_BINDS: [(&str, Act); 6] = [
     ("ctrl-f", Act::Fork),
     ("ctrl-y", Act::Copy),
+    ("ctrl-o", Act::Favorite),
     ("ctrl-x", Act::Delete),
     ("ctrl-t", Act::SwitchMode),
     ("ctrl-s", Act::Sort),
@@ -415,10 +427,10 @@ pub fn run(model: &mut Model) -> Result<()> {
                     l.exec_failed(&resume::claude_bin().to_string_lossy(), &err.to_string())
                 );
             }
-            Act::Delete => {}
+            Act::Delete | Act::Favorite => {}
         }
 
-        // Ctrl-X without Tab-selecting anything means "the highlighted line".
+        // Ctrl-X / Ctrl-O without Tab-selecting anything means "the highlighted line".
         let mut chosen = output.selected_items;
         if chosen.is_empty() {
             chosen.extend(output.current);
@@ -427,6 +439,20 @@ pub fn run(model: &mut Model) -> Result<()> {
         ids.dedup(); // content rows of one session are adjacent
         if ids.is_empty() {
             continue; // only group headers were picked
+        }
+        if act == Act::Favorite {
+            if let Err(e) = update_favorites(model, |fav| {
+                fav.toggle(&ids);
+                true
+            }) {
+                eprintln!("{}", l.favorites_save_failed(&format!("{e:#}")));
+                match prompt(l.return_prompt())? {
+                    Some(a) if !a.trim().eq_ignore_ascii_case("q") => {}
+                    _ => return Ok(()),
+                }
+            }
+            model.reload_favorites();
+            continue;
         }
         let picked: Vec<&Session> = model
             .groups
@@ -623,25 +649,33 @@ fn rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
     }
 }
 
-/// By time: project headers (in all-projects mode) with their sessions below.
+/// By time: favorites first, then each project. In all-projects mode each block gets
+/// a header, and favorite rows name their project since they come from several.
 fn grouped_rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
     let l = lang();
     let mut rows: Vec<Arc<dyn SkimItem>> = Vec::new();
-    for g in &model.groups {
-        let project = project_label(g);
+    for (heading, sessions) in model.sections() {
+        let favorites = matches!(heading, Heading::Favorites);
         if model.all {
-            let count = l.session_count(g.sessions.len());
+            let label = match heading {
+                Heading::Favorites => l.favorites_group().to_string(),
+                Heading::Project(g) => project_label(g),
+            };
+            let count = l.session_count(sessions.len());
             rows.push(Arc::new(HeaderRow {
-                text: format!("{project}  {count}"),
-                label: project.clone(),
+                text: format!("{label}  {count}"),
+                label,
                 count,
                 color,
             }));
         }
-        for s in &g.sessions {
-            // In all-projects mode the project name is appended so it can be searched;
-            // `display` hides it, since the header above already names the project.
-            rows.push(session_row(model, s, &project, false, color));
+        for (s, g) in sessions {
+            let place = if favorites && model.all {
+                ProjectPlace::AfterTitle
+            } else {
+                ProjectPlace::Hidden
+            };
+            rows.push(session_row(model, s, &project_label(g), place, color));
         }
     }
     rows
@@ -653,18 +687,36 @@ fn sized_rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
     model
         .ordered()
         .into_iter()
-        .map(|(s, g)| session_row(model, s, &project_label(g), model.all, color))
+        .map(|(s, g)| {
+            let place = if model.all {
+                ProjectPlace::Column
+            } else {
+                ProjectPlace::Hidden
+            };
+            session_row(model, s, &project_label(g), place, color)
+        })
         .collect()
 }
 
 /// Width of the project column in the by-size list.
 const PROJECT_WIDTH: usize = 16;
 
+/// Where a row shows its project's name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectPlace {
+    /// Not shown (only searchable): a header above names the project.
+    Hidden,
+    /// A column before the title, for scanning the by-size list.
+    Column,
+    /// Dimmed after the title, in the favorites block, where the title matters more.
+    AfterTitle,
+}
+
 fn session_row(
     model: &Model,
     s: &Session,
     project: &str,
-    project_column: bool,
+    place: ProjectPlace,
     color: bool,
 ) -> Arc<dyn SkimItem> {
     let mut row = RowText::default();
@@ -674,19 +726,37 @@ fn session_row(
         Seg::Size(s.total_size()),
     );
     row.push(&s.id[..8], Seg::Id);
-    if project_column {
+    if place == ProjectPlace::Column {
         row.push(
             &pad_right(&project_tail(project), PROJECT_WIDTH),
             Seg::Project,
         );
     }
-    row.push(&truncate(display_title(s), 200), Seg::Title);
+    let favorite = model.is_favorite(s);
+    if favorite {
+        row.push("★", Seg::Favorite);
+    }
+    let title = truncate(display_title(s), 200);
+    if favorite {
+        // One space after the star, as in `cck s -l`.
+        row.push_after(" ", &title, Seg::Title);
+    } else {
+        row.push(&title, Seg::Title);
+    }
     if model.is_running(s) {
         row.push(&running_mark(), Seg::Mark);
     }
+    if place == ProjectPlace::AfterTitle {
+        row.push(&format!("· {}", project_tail(project)), Seg::Note);
+    }
     let shown = row.chars;
+    // Searchable but hidden: the project name (all-projects mode) and the word
+    // "favorite", so typing it narrows the list to favorites.
     if model.all {
         row.push(project, Seg::Title);
+    }
+    if favorite {
+        row.push(lang().favorite_word(), Seg::Title);
     }
     Arc::new(SessionRow {
         id: s.id.clone(),
@@ -694,6 +764,7 @@ fn session_row(
         shown,
         path: s.path.clone(),
         extra: s.extra,
+        favorite: favorite.then(|| (model.days_left(s), model.cleanup_days)),
         title: display_title(s).to_string(),
         project: project.to_string(),
         segs: row.segs,
@@ -719,9 +790,14 @@ struct RowText {
 
 impl RowText {
     fn push(&mut self, s: &str, seg: Seg) {
+        self.push_after("  ", s, seg);
+    }
+
+    /// Like `push`, with `sep` instead of the usual two spaces.
+    fn push_after(&mut self, sep: &str, s: &str, seg: Seg) {
         if !self.text.is_empty() {
-            self.text.push_str("  ");
-            self.chars += 2;
+            self.text.push_str(sep);
+            self.chars += sep.chars().count();
         }
         let start = self.chars;
         self.text.push_str(s);
@@ -850,6 +926,7 @@ mod tests {
         assert_eq!(act_of(&accept(Some("ctrl-x"))), Act::Delete);
         assert_eq!(act_of(&accept(Some("ctrl-t"))), Act::SwitchMode);
         assert_eq!(act_of(&accept(Some("ctrl-s"))), Act::Sort);
+        assert_eq!(act_of(&accept(Some("ctrl-o"))), Act::Favorite);
         assert!(binds(false).contains(&"ctrl-s:accept(ctrl-s)".to_string()));
         assert!(!binds(true).iter().any(|b| b.starts_with("ctrl-s")));
         // Ctrl-D stays skim's "quit": it must never be bound to delete.

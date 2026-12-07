@@ -13,7 +13,7 @@ English | [简体中文](README.zh-CN.md)
 
 ## Features
 
-- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session. Enter resumes the session in its own directory; Ctrl-X deletes (Tab to select several); Ctrl-S sorts by size to find what takes the most space.
+- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session. Enter resumes the session in its own directory; Ctrl-X deletes (Tab to select several); Ctrl-S sorts by size to find what takes the most space; Ctrl-O marks favorites, which are listed first.
 - **Full-text search** — Ctrl-T switches to searching what you and Claude wrote in every session, with the matching part of each message shown.
 - **Numbered menu** (`--menu`) — pick by number or range (`3 5 10-12`), `/word` to filter. Works in any terminal.
 - **All projects at once** (`--all-projects`) — grouped by project, most recently active first, labelled with each project's real directory.
@@ -59,6 +59,7 @@ Fuzzy finder keys:
 | Ctrl-Y | copy the resume command (`cd <dir> && claude --resume <id>`) to the clipboard |
 | Ctrl-T | switch between searching titles and searching message text |
 | Ctrl-S | switch between sorting by time and by size; by size, sessions of all projects form one list, largest first |
+| Ctrl-O | mark / unmark the selected sessions as favorites (the highlighted one if none is selected) |
 | Tab | select / unselect (multi-select) |
 | Ctrl-X | delete the selected sessions, or the highlighted one if none is selected (asks first) |
 | Esc | quit |
@@ -70,6 +71,8 @@ Full-text search covers the messages you typed and Claude's replies, not tool ou
 ![Full-text search: each match shows the session, the speaker and the matching text](docs/images/content-en.png)
 
 *Size* is what deleting the session frees: the transcript plus its tool outputs, sub-agent transcripts and file snapshots, listed separately in the preview. The header shows the total of every session in the list.
+
+**Favorites** form their own block at the top of the list by time, with ★ before the title; search for "favorite" to see only them. The list is kept in `~/.local/share/cck/favorites.json` (under `XDG_DATA_HOME` if set); cck does not touch `~/.claude` for it. A favorite is only a mark: Claude Code still deletes idle sessions after `cleanupPeriodDays` (default 30 days), favorites too, and the preview shows roughly how many days are left. To keep sessions longer, raise `cleanupPeriodDays` in `~/.claude/settings.json`, e.g. to `3650`.
 
 Numbered menu input: `3 5 7` or `10-15` to delete, `n` / `p` to page, `/word` to filter, `/` to clear the filter, `q` to quit.
 
