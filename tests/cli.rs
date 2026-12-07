@@ -156,6 +156,33 @@ fn help_follows_language() {
 }
 
 #[test]
+fn options_without_a_command_show_the_help() {
+    for (args, expect) in [
+        (&[][..], None),
+        (&["--lang", "zh"][..], Some("用法: cck")),
+        (&["--lang", "en"][..], Some("Usage: cck")),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_cck"))
+            .args(args)
+            .env("CCK_LANG", "en")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            err.contains(expect.unwrap_or("Usage: cck")),
+            "{args:?}: {err}"
+        );
+        assert!(err.contains("cck s --help"), "{args:?}: {err}");
+        assert!(!err.contains("requires a subcommand"), "{args:?}: {err}");
+        assert!(
+            !err.contains('\x1b'),
+            "{args:?}: color codes in piped output"
+        );
+    }
+}
+
+#[test]
 fn piped_list_has_no_color_codes() {
     let cwd = tempfile::tempdir().unwrap();
     let cwd = cwd.path().canonicalize().unwrap();

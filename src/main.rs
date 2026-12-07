@@ -52,7 +52,22 @@ fn main() -> Result<()> {
     reset_sigpipe();
     // The language must be known before clap renders help or errors, i.e. before parsing.
     let l = i18n::init(lang_flag(std::env::args_os()));
-    let matches = localized_command(l).get_matches();
+    let mut cmd = localized_command(l);
+    let matches = match cmd.try_get_matches_from_mut(std::env::args_os()) {
+        Ok(m) => m,
+        // Options but no command (`cck --lang zh`): show the help, as plain `cck` does,
+        // instead of clap's untranslated "requires a subcommand" error.
+        Err(e) if e.kind() == clap::error::ErrorKind::MissingSubcommand => {
+            let help = cmd.render_help();
+            if std::io::stderr().is_terminal() && ui::no_color_unset() {
+                eprint!("{}", help.ansi());
+            } else {
+                eprint!("{help}");
+            }
+            std::process::exit(2);
+        }
+        Err(e) => e.exit(),
+    };
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     match cli.command {
         Command::Sessions(args) => sessions(args),
