@@ -55,7 +55,9 @@ pub fn seg_style(seg: Seg) -> Style {
         Seg::Size(_) => fg(203),
         Seg::Id => fg(141),
         Seg::Title => Style::default(),
-        Seg::Mark => Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+        Seg::Mark => Style::default()
+            .fg(Color::Green)
+            .add_modifier(Modifier::BOLD),
     }
 }
 
