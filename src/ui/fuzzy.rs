@@ -1,16 +1,17 @@
 //! Fuzzy finder UI built on skim: type to search titles (or, after Ctrl-T, the text of
-//! every message), Enter to resume, Ctrl-X to delete, preview pane on the right.
+//! every message), Enter to resume, Ctrl-X to delete, Ctrl-S to sort by time or size,
+//! preview pane on the right.
 
 use super::theme::{self, Seg};
 use super::{
-    Model, Outcome, confirm_and_delete, display_title, no_color_unset, project_label, prompt,
+    Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset, project_label, prompt,
     running_mark,
 };
 use crate::claude::parse::{Role, preview_messages};
 use crate::claude::resume;
 use crate::claude::session::Session;
 use crate::i18n::lang;
-use crate::text::{human_size, pad_left, short_time, truncate};
+use crate::text::{human_size, pad_left, pad_right, short_time, truncate};
 use anyhow::{Result, anyhow, bail};
 use chrono::{DateTime, Local};
 use ratatui::style::Style;
@@ -62,6 +63,8 @@ struct SessionRow {
     /// hidden, since the group header above already names the project.
     shown: usize,
     path: PathBuf,
+    /// Bytes of the session's data besides the transcript.
+    extra: u64,
     title: String,
     project: String,
     /// Char ranges of the columns in `text`, styled by the theme.
@@ -121,11 +124,19 @@ impl SessionRow {
             && let Ok(modified) = meta.modified()
         {
             let t = DateTime::<Local>::from(modified).format("%Y-%m-%d %H:%M");
+            let size = if self.extra == 0 {
+                human_size(meta.len())
+            } else {
+                l.preview_size_split(
+                    &human_size(meta.len() + self.extra),
+                    &human_size(meta.len()),
+                    &human_size(self.extra),
+                )
+            };
             out += &format!(
-                "\x1b[{dim}m{}\x1b[0m  {t}   \x1b[{dim}m{}\x1b[0m  {}\n",
+                "\x1b[{dim}m{}\x1b[0m  {t}   \x1b[{dim}m{}\x1b[0m  {size}\n",
                 l.preview_modified(),
                 l.preview_size(),
-                human_size(meta.len())
             );
         }
         out += &format!(
@@ -264,16 +275,27 @@ enum Act {
     Copy,
     Delete,
     SwitchMode,
+    Sort,
 }
 
 /// Keys besides Enter. Each closes skim and reports itself through `accept(<key>)`.
 /// Ctrl-D and Ctrl-G stay skim's "quit", so muscle memory never deletes anything.
-const KEY_BINDS: [(&str, Act); 4] = [
+const KEY_BINDS: [(&str, Act); 5] = [
     ("ctrl-f", Act::Fork),
     ("ctrl-y", Act::Copy),
     ("ctrl-x", Act::Delete),
     ("ctrl-t", Act::SwitchMode),
+    ("ctrl-s", Act::Sort),
 ];
+
+/// Keys bound in a mode: sorting applies to the title list only.
+fn binds(content: bool) -> Vec<String> {
+    KEY_BINDS
+        .iter()
+        .filter(|(_, a)| !(content && *a == Act::Sort))
+        .map(|(k, _)| format!("{k}:accept({k})"))
+        .collect()
+}
 
 fn act_of(event: &Event) -> Act {
     match event {
@@ -330,12 +352,7 @@ pub fn run(model: &mut Model) -> Result<()> {
             .height("100%")
             .prompt(theme::prompt(label))
             .query(query.clone())
-            .bind(
-                KEY_BINDS
-                    .iter()
-                    .map(|(k, _)| format!("{k}:accept({k})"))
-                    .collect::<Vec<_>>(),
-            )
+            .bind(binds(content))
             .header(if color { header } else { strip_ansi(&header) })
             .selector_icon(theme::POINTER)
             .multi_select_icon(theme::MARKER)
@@ -360,6 +377,13 @@ pub fn run(model: &mut Model) -> Result<()> {
                 mode = match mode {
                     Mode::Titles => Mode::Content,
                     Mode::Content => Mode::Titles,
+                };
+                continue;
+            }
+            Act::Sort => {
+                model.sort = match model.sort {
+                    Sort::Time => Sort::Size,
+                    Sort::Size => Sort::Time,
                 };
                 continue;
             }
@@ -578,7 +602,7 @@ fn content_rows(model: &Model, color: bool) -> Vec<Arc<ContentRow>> {
                         role,
                         time: time.clone(),
                         modified: s.modified,
-                        size: s.size,
+                        size: s.total_size(),
                         project: project.clone(),
                         title: title.clone(),
                         color,
@@ -593,6 +617,14 @@ fn content_rows(model: &Model, color: bool) -> Vec<Arc<ContentRow>> {
 }
 
 fn rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
+    match model.sort {
+        Sort::Time => grouped_rows(model, color),
+        Sort::Size => sized_rows(model, color),
+    }
+}
+
+/// By time: project headers (in all-projects mode) with their sessions below.
+fn grouped_rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
     let l = lang();
     let mut rows: Vec<Arc<dyn SkimItem>> = Vec::new();
     for g in &model.groups {
@@ -607,34 +639,73 @@ fn rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
             }));
         }
         for s in &g.sessions {
-            let mut row = RowText::default();
-            row.push(&short_time(s.modified), Seg::Time);
-            row.push(&pad_left(&human_size(s.size), 6), Seg::Size(s.size));
-            row.push(&s.id[..8], Seg::Id);
-            row.push(&truncate(display_title(s), 200), Seg::Title);
-            if model.is_running(s) {
-                row.push(&running_mark(), Seg::Mark);
-            }
-            let shown = row.chars;
             // In all-projects mode the project name is appended so it can be searched;
-            // `display` hides it.
-            if model.all {
-                row.push(&project, Seg::Title);
-            }
-            rows.push(Arc::new(SessionRow {
-                id: s.id.clone(),
-                text: row.text,
-                shown,
-                path: s.path.clone(),
-                title: display_title(s).to_string(),
-                project: project.clone(),
-                segs: row.segs,
-                color,
-                tree: model.all,
-            }));
+            // `display` hides it, since the header above already names the project.
+            rows.push(session_row(model, s, &project, false, color));
         }
     }
     rows
+}
+
+/// By size: one flat list, largest first. In all-projects mode each row names its
+/// project, since there are no group headers.
+fn sized_rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
+    model
+        .ordered()
+        .into_iter()
+        .map(|(s, g)| session_row(model, s, &project_label(g), model.all, color))
+        .collect()
+}
+
+/// Width of the project column in the by-size list.
+const PROJECT_WIDTH: usize = 16;
+
+fn session_row(
+    model: &Model,
+    s: &Session,
+    project: &str,
+    project_column: bool,
+    color: bool,
+) -> Arc<dyn SkimItem> {
+    let mut row = RowText::default();
+    row.push(&short_time(s.modified), Seg::Time);
+    row.push(
+        &pad_left(&human_size(s.total_size()), 6),
+        Seg::Size(s.total_size()),
+    );
+    row.push(&s.id[..8], Seg::Id);
+    if project_column {
+        row.push(
+            &pad_right(&project_tail(project), PROJECT_WIDTH),
+            Seg::Project,
+        );
+    }
+    row.push(&truncate(display_title(s), 200), Seg::Title);
+    if model.is_running(s) {
+        row.push(&running_mark(), Seg::Mark);
+    }
+    let shown = row.chars;
+    if model.all {
+        row.push(project, Seg::Title);
+    }
+    Arc::new(SessionRow {
+        id: s.id.clone(),
+        text: row.text,
+        shown,
+        path: s.path.clone(),
+        extra: s.extra,
+        title: display_title(s).to_string(),
+        project: project.to_string(),
+        segs: row.segs,
+        color,
+        tree: model.all && model.sort == Sort::Time,
+    })
+}
+
+/// Last path component of a project label, cut to the project column.
+fn project_tail(label: &str) -> String {
+    let tail = label.rsplit('/').next().unwrap_or(label);
+    truncate(tail, PROJECT_WIDTH)
 }
 
 /// Builds a row's text from columns separated by two spaces, recording each column's
@@ -707,6 +778,17 @@ mod tests {
     }
 
     #[test]
+    fn project_column_shows_the_last_path_part() {
+        assert_eq!(
+            project_tail("~/work/osaka/projects/dalveyVault"),
+            "dalveyVault"
+        );
+        assert_eq!(project_tail("~"), "~");
+        use unicode_width::UnicodeWidthStr;
+        assert!(project_tail("~/a/a-very-long-project-name-here").width() <= PROJECT_WIDTH);
+    }
+
+    #[test]
     fn strip_ansi_removes_colors_only() {
         assert_eq!(
             strip_ansi("\x1b[1;38;5;212m 所有 \x1b[0m x\ny"),
@@ -767,6 +849,9 @@ mod tests {
         assert_eq!(act_of(&accept(Some("ctrl-y"))), Act::Copy);
         assert_eq!(act_of(&accept(Some("ctrl-x"))), Act::Delete);
         assert_eq!(act_of(&accept(Some("ctrl-t"))), Act::SwitchMode);
+        assert_eq!(act_of(&accept(Some("ctrl-s"))), Act::Sort);
+        assert!(binds(false).contains(&"ctrl-s:accept(ctrl-s)".to_string()));
+        assert!(!binds(true).iter().any(|b| b.starts_with("ctrl-s")));
         // Ctrl-D stays skim's "quit": it must never be bound to delete.
         assert!(KEY_BINDS.iter().all(|(k, _)| *k != "ctrl-d"));
     }

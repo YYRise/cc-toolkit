@@ -13,6 +13,8 @@ pub enum Seg {
     Time,
     Size(u64),
     Id,
+    /// Project name, in the by-size list.
+    Project,
     Title,
     Mark,
 }
@@ -55,6 +57,7 @@ pub fn seg_style(seg: Seg) -> Style {
         Seg::Size(n) if n < 10 * MB => fg(179),
         Seg::Size(_) => fg(203),
         Seg::Id => fg(141),
+        Seg::Project => fg(PINK),
         Seg::Title => Style::default(),
         Seg::Mark => Style::default()
             .fg(Color::Green)

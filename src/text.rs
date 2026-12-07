@@ -46,6 +46,7 @@ pub fn pad_left(s: &str, width: usize) -> String {
 pub fn human_size(bytes: u64) -> String {
     const K: u64 = 1024;
     match bytes {
+        b if b >= K * K * K => format!("{:.1}G", b as f64 / (K * K * K) as f64),
         b if b >= K * K => format!("{:.1}M", b as f64 / (K * K) as f64),
         b if b >= K => format!("{}K", b / K),
         b => format!("{b}B"),
@@ -99,5 +100,6 @@ mod tests {
         assert_eq!(human_size(500), "500B");
         assert_eq!(human_size(2048), "2K");
         assert_eq!(human_size(3 * 1024 * 1024 / 2), "1.5M");
+        assert_eq!(human_size(1024 * 1024 * 1024 + 600 * 1024 * 1024), "1.6G");
     }
 }

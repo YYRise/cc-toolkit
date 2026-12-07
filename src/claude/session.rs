@@ -1,6 +1,6 @@
 //! Finding sessions on disk and grouping them by project.
 
-use super::delete::is_session_id;
+use super::delete::{dir_size, is_session_id};
 use super::parse::summarize;
 use anyhow::{Context, Result};
 use rayon::prelude::*;
@@ -17,11 +17,22 @@ pub struct Session {
     /// Encoded project directory name, e.g. `-Users-me-work-app`.
     pub project_dir: String,
     pub modified: SystemTime,
+    /// Bytes of the transcript file.
     pub size: u64,
+    /// Bytes of the session's other data: its directory beside the transcript
+    /// (tool results, subagents), `file-history/<id>`, `session-env/<id>`, `tasks/<id>`.
+    pub extra: u64,
     /// Custom title > AI title > first prompt; empty if none.
     pub title: String,
     /// Real working directory, read from the transcript.
     pub cwd: Option<String>,
+}
+
+impl Session {
+    /// What deleting the session frees: the transcript plus its other data.
+    pub fn total_size(&self) -> u64 {
+        self.size + self.extra
+    }
 }
 
 pub enum Scope {
@@ -82,11 +93,17 @@ pub fn load(config_dir: &Path, scope: &Scope) -> Result<Vec<Session>> {
             let summary = File::open(&path)
                 .and_then(|f| summarize(BufReader::with_capacity(256 * 1024, f)))
                 .unwrap_or_default();
+            let extra = dir_size(&path.with_extension(""))
+                + ["file-history", "session-env", "tasks"]
+                    .iter()
+                    .map(|d| dir_size(&config_dir.join(d).join(&id)))
+                    .sum::<u64>();
             Some(Session {
-                id,
                 project_dir: path.parent()?.file_name()?.to_string_lossy().into_owned(),
                 modified: meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
                 size: meta.len(),
+                extra,
+                id,
                 title: summary.title().unwrap_or_default().to_string(),
                 cwd: summary.cwd,
                 path,
@@ -154,6 +171,7 @@ mod tests {
             project_dir: project.into(),
             modified: SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000 - age_secs),
             size: 0,
+            extra: 0,
             title: String::new(),
             cwd: None,
         }
@@ -198,6 +216,9 @@ mod tests {
             concat!(r#"{"type":"ai-title","aiTitle":"T"}"#, "\n"),
         )
         .unwrap();
+        fs::write(p.join(id).join("result.txt"), "12345").unwrap();
+        fs::create_dir_all(c.join("file-history").join(id)).unwrap();
+        fs::write(c.join("file-history").join(id).join("v1"), "123").unwrap();
         fs::write(p.join("notes.jsonl"), "").unwrap();
         fs::write(p.join("x.txt"), "").unwrap();
 
@@ -205,6 +226,8 @@ mod tests {
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].title, "T");
         assert_eq!(all[0].project_dir, "-w-app");
+        assert_eq!(all[0].extra, 8);
+        assert_eq!(all[0].total_size(), all[0].size + 8);
 
         let here = load(c, &Scope::Project(PathBuf::from("/w/app"))).unwrap();
         assert_eq!(here.len(), 1);

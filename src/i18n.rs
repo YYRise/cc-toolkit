@@ -149,6 +149,18 @@ impl Lang {
         }
     }
     /// Counts plus the sort order, for the plain list and the menu.
+    pub fn usage(self, size: &str) -> String {
+        match self {
+            Lang::Zh => format!("占用 {size}"),
+            Lang::En => format!("{size} on disk"),
+        }
+    }
+    pub fn sort_label(self, sort: crate::ui::Sort) -> &'static str {
+        match sort {
+            crate::ui::Sort::Time => self.pick("按时间排序", "by time"),
+            crate::ui::Sort::Size => self.pick("按大小排序", "by size"),
+        }
+    }
     pub fn list_summary(self, sessions: usize, projects: usize, all: bool) -> String {
         let order = match (self, all) {
             (Lang::Zh, true) => "（按项目分组，最近活跃的项目在前）",
@@ -173,13 +185,13 @@ impl Lang {
     pub fn fuzzy_keys(self, content: bool) -> &'static str {
         match (self, content) {
             (Lang::Zh, false) => {
-                "Enter 恢复  Ctrl-F 分叉恢复  Ctrl-Y 复制命令  Ctrl-T 搜内容\nTab 多选  Ctrl-X 删除  Esc 退出"
+                "Enter 恢复  Ctrl-F 分叉恢复  Ctrl-Y 复制命令  Ctrl-T 搜内容\nTab 多选  Ctrl-X 删除  Ctrl-S 按时间/大小排序  Esc 退出"
             }
             (Lang::Zh, true) => {
                 "Enter 恢复  Ctrl-F 分叉恢复  Ctrl-Y 复制命令  Ctrl-T 搜标题\nTab 多选  Ctrl-X 删除  Esc 退出"
             }
             (Lang::En, false) => {
-                "Enter resume  Ctrl-F fork  Ctrl-Y copy command  Ctrl-T full text\nTab select  Ctrl-X delete  Esc quit"
+                "Enter resume  Ctrl-F fork  Ctrl-Y copy command  Ctrl-T full text\nTab select  Ctrl-X delete  Ctrl-S sort by time/size  Esc quit"
             }
             (Lang::En, true) => {
                 "Enter resume  Ctrl-F fork  Ctrl-Y copy command  Ctrl-T titles\nTab select  Ctrl-X delete  Esc quit"
@@ -237,6 +249,13 @@ impl Lang {
     }
     pub fn preview_size(self) -> &'static str {
         self.pick("大小", "Size")
+    }
+    /// Size line of the preview: total, then transcript and other data.
+    pub fn preview_size_split(self, total: &str, transcript: &str, extra: &str) -> String {
+        match self {
+            Lang::Zh => format!("{total}（记录 {transcript} + 附件 {extra}）"),
+            Lang::En => format!("{total} (transcript {transcript} + data {extra})"),
+        }
     }
     pub fn preview_project(self) -> &'static str {
         self.pick("项目", "Project")
@@ -315,6 +334,23 @@ impl Lang {
         match self {
             Lang::Zh => format!("已删除 {n} 个会话，释放 {freed}"),
             Lang::En => format!("Deleted {n} session{}, freed {freed}", plural(n)),
+        }
+    }
+    pub fn will_clean_orphans(self, n: usize, size: &str) -> String {
+        match self {
+            Lang::Zh => {
+                format!("另有 {n} 项残留（{size}）一并清理：会话记录已不存在，且超过一天没有改动")
+            }
+            Lang::En => format!(
+                "Also cleaning {n} leftover{} ({size}): their transcripts are gone and nothing changed for a day",
+                plural(n)
+            ),
+        }
+    }
+    pub fn orphans_report(self, n: usize, freed: &str) -> String {
+        match self {
+            Lang::Zh => format!("已清理 {n} 项残留，释放 {freed}"),
+            Lang::En => format!("Cleaned {n} leftover{}, freed {freed}", plural(n)),
         }
     }
     pub fn became_running(self, id: &str) -> String {

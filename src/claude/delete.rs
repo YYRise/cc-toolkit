@@ -8,12 +8,18 @@
 //! unexpected name), the transcript must sit directly in `<config>/projects/<p>/`,
 //! running sessions are re-checked right before deleting, and symlinks are removed
 //! as links, never followed.
+//!
+//! Orphans are the same per-session paths left behind after the transcript is gone
+//! (deleted by hand, or by Claude Code's own cleanup). They are offered for removal
+//! together with a delete; see [`find_orphans`].
 
 use super::running::running_session_ids;
 use super::session::Session;
 use anyhow::{Result, bail};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 /// `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`, lowercase hex.
 pub fn is_session_id(s: &str) -> bool {
@@ -111,6 +117,129 @@ fn remove_path(path: &Path) -> Result<u64> {
     }
 }
 
+/// A session's data whose transcript no longer exists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Orphan {
+    pub path: PathBuf,
+    pub size: u64,
+}
+
+/// Leftovers changed more recently than this are kept: a session that has just
+/// started may not have written its transcript yet.
+const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 3600);
+
+/// Per-session paths (`projects/<p>/<id>/`, `session-env/<id>`, `file-history/<id>`,
+/// `tasks/<id>`) whose session has no transcript in any project, is not running, and
+/// that nothing touched for [`ORPHAN_MIN_AGE`].
+pub fn find_orphans(config_dir: &Path) -> Vec<Orphan> {
+    find_orphans_at(config_dir, SystemTime::now())
+}
+
+fn find_orphans_at(config_dir: &Path, now: SystemTime) -> Vec<Orphan> {
+    let running = running_session_ids(config_dir);
+    let mut transcripts = HashSet::new();
+    let mut candidates = Vec::new();
+    for project in read_dir_paths(&config_dir.join("projects")) {
+        if !fs::symlink_metadata(&project).is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        for path in read_dir_paths(&project) {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            match name.strip_suffix(".jsonl") {
+                Some(id) if is_session_id(id) => {
+                    transcripts.insert(id.to_string());
+                }
+                _ if is_session_id(name) => candidates.push((name.to_string(), path.clone())),
+                _ => {}
+            }
+        }
+    }
+    for dir in ["session-env", "file-history", "tasks"] {
+        for path in read_dir_paths(&config_dir.join(dir)) {
+            if let Some(id) = path.file_name().and_then(|n| n.to_str())
+                && is_session_id(id)
+            {
+                candidates.push((id.to_string(), path.clone()));
+            }
+        }
+    }
+    let cutoff = now
+        .checked_sub(ORPHAN_MIN_AGE)
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    let mut orphans: Vec<Orphan> = candidates
+        .into_iter()
+        .filter(|(id, path)| {
+            !transcripts.contains(id)
+                && !running.contains(id)
+                && newest_change(path).is_some_and(|t| t <= cutoff)
+        })
+        .map(|(_, path)| Orphan {
+            size: path_size(&path),
+            path,
+        })
+        .collect();
+    orphans.sort_by(|a, b| a.path.cmp(&b.path));
+    orphans
+}
+
+#[derive(Debug, Default)]
+pub struct OrphanReport {
+    pub removed: usize,
+    pub freed_bytes: u64,
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+/// Removes the given orphans. They are looked up again first, so anything that came
+/// back to life since (a resumed session, a fresh write) is left alone, and only paths
+/// this module built itself are ever removed.
+pub fn delete_orphans(config_dir: &Path, orphans: &[Orphan]) -> OrphanReport {
+    let still: HashSet<PathBuf> = find_orphans(config_dir)
+        .into_iter()
+        .map(|o| o.path)
+        .collect();
+    let mut report = OrphanReport::default();
+    for o in orphans.iter().filter(|o| still.contains(&o.path)) {
+        match remove_path(&o.path) {
+            Ok(freed) => {
+                report.removed += 1;
+                report.freed_bytes += freed;
+            }
+            Err(e) => report.failed.push((o.path.clone(), format!("{e:#}"))),
+        }
+    }
+    report
+}
+
+fn read_dir_paths(dir: &Path) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .map(|entries| entries.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default()
+}
+
+/// Bytes held by a file or directory tree; symlinks count as nothing.
+fn path_size(path: &Path) -> u64 {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => dir_size(path),
+        Ok(m) if m.is_file() => m.len(),
+        _ => 0,
+    }
+}
+
+/// Latest modification time of `path` or anything under it, without following
+/// symlinks. `None` if it cannot be read, which keeps the path.
+fn newest_change(path: &Path) -> Option<SystemTime> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    let mut newest = meta.modified().ok()?;
+    if meta.is_dir() {
+        for child in read_dir_paths(path) {
+            newest = newest.max(newest_change(&child)?);
+        }
+    }
+    Some(newest)
+}
+
 /// Total size of regular files under `path`, without following symlinks.
 pub fn dir_size(path: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(path) else {
@@ -140,6 +269,7 @@ mod tests {
             project_dir: "-p".into(),
             modified: SystemTime::UNIX_EPOCH,
             size: 0,
+            extra: 0,
             title: String::new(),
             cwd: None,
         }
@@ -212,6 +342,111 @@ mod tests {
         bad.path = c.join(format!("elsewhere/{ID}.jsonl"));
         let report = delete_sessions(c, &[&bad]);
         assert_eq!(report.failed.len(), 1);
+    }
+
+    /// Sets the modification time of `path` to `secs` seconds before now.
+    fn age(path: &Path, secs: u64) {
+        let t = SystemTime::now() - Duration::from_secs(secs);
+        fs::File::options()
+            .read(true)
+            .open(path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
+    #[test]
+    fn finds_only_old_leftovers_of_missing_transcripts() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path();
+        let gone = "aaaaaaaa-0000-4000-8000-000000000001";
+        let fresh = "aaaaaaaa-0000-4000-8000-000000000002";
+        let alive = ID; // has a transcript
+        let old = 3 * 24 * 3600;
+        fs::create_dir_all(c.join("projects/-p")).unwrap();
+        fs::write(c.join(format!("projects/-p/{alive}.jsonl")), "x").unwrap();
+        fs::create_dir_all(c.join(format!("projects/-p/{gone}/tool-results"))).unwrap();
+        fs::write(
+            c.join(format!("projects/-p/{gone}/tool-results/r.txt")),
+            "1234",
+        )
+        .unwrap();
+        fs::create_dir_all(c.join("projects/-p/memory")).unwrap();
+        for d in ["session-env", "file-history"] {
+            for id in [gone, fresh, alive] {
+                fs::create_dir_all(c.join(d).join(id)).unwrap();
+            }
+        }
+        fs::create_dir_all(c.join("session-env/not-a-session")).unwrap();
+        for p in [
+            format!("projects/-p/{gone}/tool-results/r.txt"),
+            format!("projects/-p/{gone}/tool-results"),
+            format!("projects/-p/{gone}"),
+            format!("session-env/{gone}"),
+            format!("file-history/{gone}"),
+            format!("session-env/{alive}"),
+            "session-env/not-a-session".into(),
+            "projects/-p/memory".into(),
+        ] {
+            age(&c.join(p), old);
+        }
+
+        let found: Vec<PathBuf> = find_orphans(c).into_iter().map(|o| o.path).collect();
+        assert_eq!(
+            found,
+            vec![
+                c.join(format!("file-history/{gone}")),
+                c.join(format!("projects/-p/{gone}")),
+                c.join(format!("session-env/{gone}")),
+            ]
+        );
+        let sizes: u64 = find_orphans(c).iter().map(|o| o.size).sum();
+        assert_eq!(sizes, 4);
+
+        // A recent write anywhere inside keeps the whole directory.
+        fs::write(
+            c.join(format!("projects/-p/{gone}/tool-results/new.txt")),
+            "",
+        )
+        .unwrap();
+        assert!(
+            !find_orphans(c)
+                .iter()
+                .any(|o| o.path.ends_with(gone) && o.path.starts_with(c.join("projects")))
+        );
+    }
+
+    #[test]
+    fn delete_orphans_rechecks_before_removing() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path();
+        let a = "aaaaaaaa-0000-4000-8000-000000000001";
+        let b = "aaaaaaaa-0000-4000-8000-000000000002";
+        fs::create_dir_all(c.join("projects/-p")).unwrap();
+        for id in [a, b] {
+            fs::create_dir_all(c.join("file-history").join(id)).unwrap();
+            fs::write(c.join("file-history").join(id).join("f"), "xy").unwrap();
+            age(&c.join("file-history").join(id).join("f"), 3 * 24 * 3600);
+            age(&c.join("file-history").join(id), 3 * 24 * 3600);
+        }
+        let found = find_orphans(c);
+        assert_eq!(found.len(), 2);
+
+        // Session `b` gets its transcript back before the delete runs.
+        fs::write(c.join(format!("projects/-p/{b}.jsonl")), "").unwrap();
+        let report = delete_orphans(c, &found);
+        assert_eq!(report.removed, 1);
+        assert_eq!(report.freed_bytes, 2);
+        assert!(!c.join("file-history").join(a).exists());
+        assert!(c.join("file-history").join(b).exists());
+
+        // Paths that were never found as orphans are never removed.
+        let forged = Orphan {
+            path: c.join("projects/-p"),
+            size: 0,
+        };
+        assert_eq!(delete_orphans(c, &[forged]).removed, 0);
+        assert!(c.join("projects/-p").exists());
     }
 
     #[test]

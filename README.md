@@ -13,7 +13,7 @@ English | [简体中文](README.zh-CN.md)
 
 ## Features
 
-- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session. Enter resumes the session in its own directory; Ctrl-X deletes (Tab to select several).
+- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session. Enter resumes the session in its own directory; Ctrl-X deletes (Tab to select several); Ctrl-S sorts by size to find what takes the most space.
 - **Full-text search** — Ctrl-T switches to searching what you and Claude wrote in every session, with the matching part of each message shown.
 - **Numbered menu** (`--menu`) — pick by number or range (`3 5 10-12`), `/word` to filter. Works in any terminal.
 - **All projects at once** (`--all-projects`) — grouped by project, most recently active first, labelled with each project's real directory.
@@ -58,6 +58,7 @@ Fuzzy finder keys:
 | Ctrl-F | resume as a fork (`--fork-session`): a new session id, the original stays as it was |
 | Ctrl-Y | copy the resume command (`cd <dir> && claude --resume <id>`) to the clipboard |
 | Ctrl-T | switch between searching titles and searching message text |
+| Ctrl-S | switch between sorting by time and by size; by size, sessions of all projects form one list, largest first |
 | Tab | select / unselect (multi-select) |
 | Ctrl-X | delete the selected sessions, or the highlighted one if none is selected (asks first) |
 | Esc | quit |
@@ -68,12 +69,14 @@ Full-text search covers the messages you typed and Claude's replies, not tool ou
 
 ![Full-text search: each match shows the session, the speaker and the matching text](docs/images/content-en.png)
 
+*Size* is what deleting the session frees: the transcript plus its tool outputs, sub-agent transcripts and file snapshots, listed separately in the preview. The header shows the total of every session in the list.
+
 Numbered menu input: `3 5 7` or `10-15` to delete, `n` / `p` to page, `/word` to filter, `/` to clear the filter, `q` to quit.
 
 `cck s -a -l`:
 
 ```
-All projects   11 sessions in 4 projects (grouped by project, most recently active first)
+All projects   11 sessions in 4 projects (grouped by project, most recently active first) · 31.3M on disk
 
   Modified       Size  ID        Title
   ── ~/code/shop-api · 4 sessions ──
@@ -120,6 +123,8 @@ For a session `<id>` of a project stored in `~/.claude/projects/<project>/`:
 | `tasks/<id>` | task data, if any |
 
 Deletion cannot be undone. Your prompt history (`~/.claude/history.jsonl`) is not touched.
+
+**Leftovers**: when a transcript is gone (deleted by hand, or by Claude Code's own periodic cleanup) but the other paths above remain, a delete lists them in its confirmation and removes them with the same `[y/N]`. Running sessions and leftovers changed within the last day are excluded (a session that has just started may not have written its transcript yet); they are looked up again right before deleting, and only those still matching are removed.
 
 Safety rules: a session is skipped if a live Claude Code process has it open (checked from `~/.claude/sessions/<pid>.json`, again right before deleting); only names that are session UUIDs directly under `projects/<project>/` are accepted; symlinks are removed as links and never followed.
 

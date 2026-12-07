@@ -137,6 +137,7 @@ mod tests {
             project_dir: "-w".into(),
             modified: SystemTime::UNIX_EPOCH,
             size: 0,
+            extra: 0,
             title: String::new(),
             cwd: cwd.map(Into::into),
         }
