@@ -603,6 +603,53 @@ impl Lang {
             "Browse, search, resume and delete local sessions (what /resume lists) [alias: s]",
         )
     }
+    /// Keys of the session finder, after the options in `cck sessions --help`.
+    pub fn help_sessions_keys(self) -> &'static str {
+        self.pick(
+            "按键（模糊搜索界面）:
+  Enter   恢复光标所在的会话（在会话原来的目录里）
+  Ctrl-F  分叉恢复：新的会话 ID，原会话不变
+  Ctrl-Y  复制恢复命令
+  Ctrl-T  切换搜标题 / 搜对话内容
+  Ctrl-S  切换按时间 / 按大小排序（大小 = 删除后能释放的空间）
+  Tab     多选
+  Ctrl-X  删除选中的会话，先列出清单并询问 [y/N]；运行中的会话不会被删；
+          记录已不存在的残留也会列出并一起清理
+  Esc     退出",
+            "Keys (fuzzy finder):
+  Enter   resume the highlighted session (in its own directory)
+  Ctrl-F  fork: resume under a new session ID, the original stays unchanged
+  Ctrl-Y  copy the resume command
+  Ctrl-T  switch between searching titles and message text
+  Ctrl-S  switch between sorting by time and by size (size = what deleting frees)
+  Tab     select several
+  Ctrl-X  delete the selected sessions after listing them and asking [y/N];
+          running sessions are never deleted; leftovers of sessions whose
+          transcript is gone are listed and cleaned too
+  Esc     quit",
+        )
+    }
+    /// Keys of `cck tasks`, after the options in its `--help`.
+    pub fn help_tasks_keys(self) -> &'static str {
+        self.pick(
+            "按键:
+  Enter   后台会话：进入（claude attach）；后台命令：跟踪输出（tail -f）
+  Ctrl-X  后台会话：运行中就停止（claude stop），已退出就移除（claude rm）；
+          后台命令：结束它和子进程（SIGTERM，3 秒后 SIGKILL）。都会先询问 [y/N]
+  Ctrl-Y  复制 Enter 会执行的命令
+  Ctrl-R  刷新
+  Tab     多选
+  Esc     退出",
+            "Keys:
+  Enter   background session: attach (claude attach); command: follow output (tail -f)
+  Ctrl-X  background session: stop if running (claude stop), else remove (claude rm);
+          command: end it and its children (SIGTERM, SIGKILL after 3 s). Asks [y/N] first
+  Ctrl-Y  copy the command Enter would run
+  Ctrl-R  refresh
+  Tab     select several
+  Esc     quit",
+        )
+    }
     pub fn help_all_projects(self) -> &'static str {
         self.pick(
             "列出所有项目的会话，按项目分组",

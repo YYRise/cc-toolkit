@@ -108,6 +108,7 @@ fn localized_command(l: Lang) -> clap::Command {
         .mut_subcommand("sessions", |s| {
             common(
                 s.about(l.help_sessions())
+                    .after_help(l.help_sessions_keys())
                     .mut_arg("all_projects", |a| a.help(l.help_all_projects()))
                     .mut_arg("menu", |a| a.help(l.help_menu()))
                     .mut_arg("list", |a| a.help(l.help_list())),
@@ -116,6 +117,7 @@ fn localized_command(l: Lang) -> clap::Command {
         .mut_subcommand("tasks", |s| {
             common(
                 s.about(l.help_tasks())
+                    .after_help(l.help_tasks_keys())
                     .mut_arg("list", |a| a.help(l.help_list())),
             )
         });
