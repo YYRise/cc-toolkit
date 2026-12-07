@@ -28,6 +28,14 @@ struct Cli {
 enum Command {
     #[command(alias = "s")]
     Sessions(SessionsArgs),
+    #[command(alias = "t")]
+    Tasks(TasksArgs),
+}
+
+#[derive(clap::Args)]
+struct TasksArgs {
+    #[arg(short, long)]
+    list: bool,
 }
 
 #[derive(clap::Args)]
@@ -48,6 +56,10 @@ fn main() -> Result<()> {
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     match cli.command {
         Command::Sessions(args) => sessions(args),
+        Command::Tasks(args) => {
+            let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+            ui::tasks::run(claude::config_dir(), args.list || !interactive)
+        }
     }
 }
 
@@ -98,6 +110,12 @@ fn localized_command(l: Lang) -> clap::Command {
                 s.about(l.help_sessions())
                     .mut_arg("all_projects", |a| a.help(l.help_all_projects()))
                     .mut_arg("menu", |a| a.help(l.help_menu()))
+                    .mut_arg("list", |a| a.help(l.help_list())),
+            )
+        })
+        .mut_subcommand("tasks", |s| {
+            common(
+                s.about(l.help_tasks())
                     .mut_arg("list", |a| a.help(l.help_list())),
             )
         });

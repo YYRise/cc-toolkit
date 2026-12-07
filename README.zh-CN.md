@@ -2,7 +2,10 @@
 
 [English](README.md) | 简体中文
 
-`cck` 是给 Claude Code 用户的小工具集。第一个工具 `cck sessions` 用来浏览、搜索、恢复和删除 `/resume` 里列出的本地对话，可以跨所有项目，也能搜到每条消息的内容。删除对话这件事，Claude Code 自己没有提供命令。
+`cck` 是给 Claude Code 用户的小工具集：
+
+- `cck sessions` 用来浏览、搜索、恢复和删除 `/resume` 里列出的本地对话，可以跨所有项目，也能搜到每条消息的内容。删除对话这件事，Claude Code 自己没有提供命令。
+- `cck tasks` 列出 Claude Code 在后台跑着的东西：后台会话（`claude --bg`），以及会话里启动的后台命令（dev server、watch 之类），可以进入、停止或移除。
 
 ![cck sessions：会话按项目分组，右侧预览光标所在的会话](docs/images/titles-zh.png)
 
@@ -15,6 +18,7 @@
 - **编号菜单**（`--menu`）：按编号或范围选择（`3 5 10-12`），`/关键词` 过滤，任何终端都能用。
 - **所有项目一起看**（`--all-projects`）：按项目分组，最近活跃的项目排在前面，组标题显示项目的真实目录。
 - **默认安全**：运行中的会话会标出来，并且不会被删除；每次删除前都列出清单并询问 `[y/N]`（默认"否"）；输出被管道接走时不会删除任何东西。
+- **后台任务**（`cck tasks`）：后台会话显示状态，阻塞的排在最前，并写明在等你做什么；后台命令显示属于哪个会话和实时输出，会话退出后还在跑的孤儿进程也能找出来。
 - **中英文界面**（包括 `--help`）：跟随系统语言，也可以用 `--lang` 切换。
 - macOS 和 Linux 上都是单个自包含的二进制，没有运行时依赖。加载 150 个会话（1.6 GB 记录）不到 1 秒。
 
@@ -82,6 +86,27 @@ cck -v                  # 版本号
 
 截图和示例里的会话都是虚构的。
 
+## 后台任务
+
+```sh
+cck tasks               # 后台会话和后台命令（简写：cck t）
+cck t -l                # 只打印列表就退出
+```
+
+![cck tasks：后台会话和后台命令，右侧预览一个在等你处理的会话](docs/images/tasks-zh.png)
+
+| 按键 | 后台会话 | 后台命令 |
+|---|---|---|
+| Enter | 进入（`claude attach <id>`） | 跟踪输出（`tail -f`） |
+| Ctrl-X | 还在运行就停止（`claude stop`，对话保留），已退出就从列表移除（`claude rm`） | 结束它和它启动的子进程（先 SIGTERM，3 秒后还在就 SIGKILL） |
+| Ctrl-Y | 复制 `claude attach` 命令 | 复制 `tail -f` 命令 |
+| Ctrl-R | 刷新 | 刷新 |
+
+Tab 可以多选；按 Ctrl-X 后先列出要做的操作，再询问 `[y/N]`。
+
+- **后台会话**读自 `~/.claude/jobs/<id>/state.json`。`●` 表示进程还在运行，`○` 表示已退出。阻塞的排在最前；预览栏显示它在等你做什么、建议回复、最初的任务和最近动态。
+- **后台命令**从进程表里找：Claude Code 用一层 shell 包装运行每条命令，输出写进 `tasks/<id>.output` 文件，预览栏显示这个文件的末尾。所属会话已经退出的标为"孤儿"。cck 只会给带这层包装的进程发信号，而且发之前会再核对一次 PID 是否还是同一个进程（PID 会被复用）。
+
 ## 删除哪些数据
 
 会话 `<id>` 所属项目存放在 `~/.claude/projects/<project>/` 下时，会删除：
@@ -107,7 +132,7 @@ cck -v                  # 版本号
 |---|---|
 | `CLAUDE_CONFIG_DIR` | Claude Code 数据目录（默认 `~/.claude`），与 Claude Code 自身一致 |
 | `CCK_LANG` | 强制指定界面语言：`zh` 或 `en` |
-| `CCK_CLAUDE` | 恢复会话时运行的命令（默认 `claude`） |
+| `CCK_CLAUDE` | cck 用来恢复、attach、停止和移除的 `claude` 命令（默认 `claude`） |
 
 命令行参数 `--lang zh|en` 优先于 `CCK_LANG`，只对当次运行有效。两者都没有设置时，依次读取 `LC_ALL`、`LC_MESSAGES`、`LANG` 来确定语言（macOS 上最后还会读系统语言列表）：以 `zh` 开头显示中文，其他情况显示英文。
 

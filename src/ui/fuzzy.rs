@@ -153,7 +153,7 @@ impl SessionRow {
 
 /// Applies `f` to the style of the characters in `start..end` (char indices), splitting
 /// spans at the range edges. Text is unchanged.
-fn restyle_chars<'a>(
+pub(super) fn restyle_chars<'a>(
     line: Line<'a>,
     start: usize,
     end: usize,
@@ -181,7 +181,7 @@ fn restyle_chars<'a>(
 }
 
 /// Removes SGR color sequences (`ESC [ ... m`), for `NO_COLOR`.
-fn strip_ansi(s: &str) -> String {
+pub(super) fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
@@ -199,7 +199,7 @@ fn strip_ansi(s: &str) -> String {
 }
 
 /// Keeps the first `n` chars of `line`, dropping the rest with their styles.
-fn take_chars(line: Line<'_>, n: usize) -> Line<'_> {
+pub(super) fn take_chars(line: Line<'_>, n: usize) -> Line<'_> {
     let mut out = Line::default().style(line.style);
     out.alignment = line.alignment;
     let mut left = n;
@@ -242,7 +242,7 @@ fn skip_chars(line: Line<'_>, n: usize) -> Line<'_> {
     out
 }
 
-fn truncate_chars(s: &str, max: usize) -> String {
+pub(super) fn truncate_chars(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", &s[..i]),
         None => s.to_string(),

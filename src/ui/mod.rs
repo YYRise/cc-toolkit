@@ -3,6 +3,7 @@
 
 pub mod fuzzy;
 pub mod menu;
+pub mod tasks;
 pub mod theme;
 
 use crate::claude::delete::delete_sessions;
@@ -107,10 +108,15 @@ pub fn project_label(g: &Group) -> String {
             .unwrap_or_default();
         return format!("{} {name}", lang().desktop_scratch());
     }
-    match path.strip_prefix(home_dir()) {
+    project_label_of(cwd)
+}
+
+/// `path` with `~` for the home directory.
+pub fn project_label_of(path: &str) -> String {
+    match Path::new(path).strip_prefix(home_dir()) {
         Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
         Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => cwd.clone(),
+        Err(_) => path.to_string(),
     }
 }
 

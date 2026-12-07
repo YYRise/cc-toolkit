@@ -9,32 +9,40 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-#[derive(Deserialize)]
-struct Registration {
-    pid: i64,
+/// One live Claude Code process (interactive or background).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Registration {
+    pub pid: i64,
     #[serde(rename = "sessionId")]
-    session_id: String,
+    pub session_id: String,
+    /// Short name Claude Code shows for the process (`claude agents`).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Set for background sessions: the id under `<config>/jobs/`.
+    #[serde(rename = "jobId", default)]
+    pub job_id: Option<String>,
+}
+
+/// Registrations whose process is alive.
+pub fn live_registrations(config_dir: &Path) -> Vec<Registration> {
+    let Ok(entries) = fs::read_dir(config_dir.join("sessions")) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .filter_map(|p| fs::read(&p).ok())
+        .filter_map(|b| serde_json::from_slice::<Registration>(&b).ok())
+        .filter(|r| pid_alive(r.pid))
+        .collect()
 }
 
 pub fn running_session_ids(config_dir: &Path) -> HashSet<String> {
-    let mut ids = HashSet::new();
-    let Ok(entries) = fs::read_dir(config_dir.join("sessions")) else {
-        return ids;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().is_none_or(|e| e != "json") {
-            continue;
-        }
-        let Ok(bytes) = fs::read(&path) else { continue };
-        let Ok(reg) = serde_json::from_slice::<Registration>(&bytes) else {
-            continue;
-        };
-        if pid_alive(reg.pid) {
-            ids.insert(reg.session_id);
-        }
-    }
-    ids
+    live_registrations(config_dir)
+        .into_iter()
+        .map(|r| r.session_id)
+        .collect()
 }
 
 /// True if a process with this pid exists.

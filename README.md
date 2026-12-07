@@ -2,7 +2,10 @@
 
 English | [简体中文](README.zh-CN.md)
 
-`cck` is a small toolkit for Claude Code users. Its first tool, `cck sessions`, lets you browse, search, resume and delete the local conversations that `/resume` lists, across all projects and down to the text of every message. Claude Code itself has no command for deleting them.
+`cck` is a small toolkit for Claude Code users:
+
+- `cck sessions` lets you browse, search, resume and delete the local conversations that `/resume` lists, across all projects and down to the text of every message. Claude Code itself has no command for deleting them.
+- `cck tasks` shows what Claude Code is running in the background, the background sessions (`claude --bg`) and the shell commands sessions started (dev servers, watchers), and lets you open, stop or remove them.
 
 ![cck sessions: sessions grouped by project, with a preview of the highlighted one](docs/images/titles-en.png)
 
@@ -15,6 +18,7 @@ English | [简体中文](README.zh-CN.md)
 - **Numbered menu** (`--menu`) — pick by number or range (`3 5 10-12`), `/word` to filter. Works in any terminal.
 - **All projects at once** (`--all-projects`) — grouped by project, most recently active first, labelled with each project's real directory.
 - **Safe by default** — running sessions are marked and never deleted; every delete lists what will go and asks `[y/N]` (default No); nothing is deleted when output is piped.
+- **Background tasks** (`cck tasks`) — background sessions with their state (blocked ones first, with what they are waiting for) and shell commands with their owning session and live output, including orphans left running after their session exited.
 - **Chinese / English UI** (including `--help`), following the system locale; switch with `--lang`.
 - A single self-contained binary for macOS and Linux, no runtime dependencies. Loads 150 sessions (1.6 GB of transcripts) in under a second.
 
@@ -82,6 +86,27 @@ All projects   11 sessions in 4 projects (grouped by project, most recently acti
 
 The screenshots and examples use made-up sessions.
 
+## Background tasks
+
+```sh
+cck tasks               # background sessions and background commands (alias: cck t)
+cck t -l                # print the list and exit
+```
+
+![cck tasks: background sessions and background commands, with the waiting session previewed](docs/images/tasks-en.png)
+
+| Key | Background session | Background command |
+|---|---|---|
+| Enter | open it (`claude attach <id>`) | follow its output (`tail -f`) |
+| Ctrl-X | stop it if running (`claude stop`, the conversation is kept), otherwise remove it from the list (`claude rm`) | end it and the processes it started (SIGTERM, then SIGKILL after 3 s) |
+| Ctrl-Y | copy the `claude attach` command | copy the `tail -f` command |
+| Ctrl-R | refresh | refresh |
+
+Tab selects several rows; Ctrl-X lists what it will do and asks `[y/N]` first.
+
+- **Background sessions** are read from `~/.claude/jobs/<id>/state.json`. `●` means its process is running, `○` that it has exited. Blocked sessions come first; the preview shows what each is waiting for, the suggested reply, the task it started with and its recent activity.
+- **Background commands** are found in the process table: Claude Code runs each one in a shell wrapper and writes its output to a `tasks/<id>.output` file, which the preview tails. A command whose session has exited is marked *orphan*. Only processes with that wrapper are ever signalled, and only after checking again that the pid still belongs to the same process (pids get reused).
+
 ## What gets deleted
 
 For a session `<id>` of a project stored in `~/.claude/projects/<project>/`:
@@ -104,7 +129,7 @@ Safety rules: a session is skipped if a live Claude Code process has it open (ch
 |---|---|
 | `CLAUDE_CONFIG_DIR` | Claude Code data directory (default `~/.claude`), same as Claude Code itself |
 | `CCK_LANG` | force the UI language: `zh` or `en` |
-| `CCK_CLAUDE` | command used to resume sessions (default `claude`) |
+| `CCK_CLAUDE` | the `claude` command cck runs to resume, attach, stop and remove (default `claude`) |
 
 The `--lang zh|en` option overrides `CCK_LANG` for one run. Without either, the language comes from `LC_ALL`, `LC_MESSAGES`, then `LANG` (and on macOS the system language list): `zh*` shows Chinese, anything else English.
 

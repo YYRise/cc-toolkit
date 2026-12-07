@@ -343,6 +343,204 @@ impl Lang {
     }
 }
 
+/// Text of `cck tasks`.
+impl Lang {
+    pub fn tasks_scope(self) -> &'static str {
+        self.pick("后台任务", "Background tasks")
+    }
+    pub fn tasks_counts(self, jobs: usize, shells: usize) -> String {
+        match self {
+            Lang::Zh => format!("{jobs} 个后台会话 · {shells} 条后台命令"),
+            Lang::En => format!(
+                "{jobs} background session{} · {shells} command{}",
+                plural(jobs),
+                plural(shells)
+            ),
+        }
+    }
+    pub fn tasks_keys(self) -> &'static str {
+        self.pick(
+            "Enter 进入  Ctrl-X 停止/移除  Ctrl-Y 复制命令  Ctrl-R 刷新\nTab 多选  Esc 退出",
+            "Enter open  Ctrl-X stop/remove  Ctrl-Y copy command  Ctrl-R refresh\nTab select  Esc quit",
+        )
+    }
+    pub fn group_jobs(self) -> &'static str {
+        self.pick("后台会话", "Background sessions")
+    }
+    pub fn group_shells(self) -> &'static str {
+        self.pick("后台命令", "Background commands")
+    }
+    pub fn item_count(self, n: usize) -> String {
+        match self {
+            Lang::Zh => format!("{n} 个"),
+            Lang::En => n.to_string(),
+        }
+    }
+    pub fn no_tasks(self) -> &'static str {
+        self.pick(
+            "没有后台会话，也没有正在运行的后台命令。",
+            "No background sessions and no running background commands.",
+        )
+    }
+    pub fn job_blocked(self) -> &'static str {
+        self.pick("阻塞", "blocked")
+    }
+    pub fn job_working(self) -> &'static str {
+        self.pick("工作中", "working")
+    }
+    pub fn job_done(self) -> &'static str {
+        self.pick("完成", "done")
+    }
+    pub fn shell_running(self) -> &'static str {
+        self.pick("运行", "running")
+    }
+    pub fn shell_orphan(self) -> &'static str {
+        self.pick("孤儿", "orphan")
+    }
+    pub fn session_exited(self) -> &'static str {
+        self.pick("所属会话已退出", "its session exited")
+    }
+    pub fn label_state(self) -> &'static str {
+        self.pick("状态", "State")
+    }
+    pub fn label_process(self) -> &'static str {
+        self.pick("进程", "Process")
+    }
+    pub fn process_alive(self, pid: i64) -> String {
+        match self {
+            Lang::Zh => format!("运行中（pid {pid}）"),
+            Lang::En => format!("running (pid {pid})"),
+        }
+    }
+    pub fn process_exited(self) -> &'static str {
+        self.pick("已退出", "exited")
+    }
+    pub fn label_updated(self) -> &'static str {
+        self.pick("更新", "Updated")
+    }
+    pub fn label_created(self) -> &'static str {
+        self.pick("创建", "Created")
+    }
+    pub fn label_dir(self) -> &'static str {
+        self.pick("目录", "Directory")
+    }
+    pub fn label_needs(self) -> &'static str {
+        self.pick("等你处理", "Waiting for")
+    }
+    pub fn label_reply(self) -> &'static str {
+        self.pick("建议回复", "Suggested reply")
+    }
+    pub fn label_progress(self) -> &'static str {
+        self.pick("进展", "Progress")
+    }
+    pub fn label_intent(self) -> &'static str {
+        self.pick("最初的任务", "Started with")
+    }
+    pub fn label_timeline(self) -> &'static str {
+        self.pick("最近动态", "Recent activity")
+    }
+    pub fn label_session(self) -> &'static str {
+        self.pick("会话", "Session")
+    }
+    pub fn label_running_for(self) -> &'static str {
+        self.pick("已运行", "Running for")
+    }
+    pub fn label_output(self) -> &'static str {
+        self.pick("输出", "Output")
+    }
+    pub fn output_tail(self, n: usize) -> String {
+        match self {
+            Lang::Zh => format!("最后 {n} 行输出"),
+            Lang::En => format!("Last {n} lines of output"),
+        }
+    }
+    pub fn no_output(self) -> &'static str {
+        self.pick("（读不到输出文件）", "(output file not readable)")
+    }
+    pub fn will_act(self, n: usize) -> String {
+        match self {
+            Lang::Zh => format!("将执行 {n} 项操作："),
+            Lang::En => format!("About to run {n} action{}:", plural(n)),
+        }
+    }
+    pub fn act_stop(self) -> &'static str {
+        self.pick("停止", "stop")
+    }
+    pub fn act_remove(self) -> &'static str {
+        self.pick("移除", "remove")
+    }
+    pub fn act_end(self) -> &'static str {
+        self.pick("结束", "end")
+    }
+    pub fn act_note_stop(self) -> &'static str {
+        self.pick(
+            "（对话保留，可再 attach）",
+            "(conversation kept, attach again later)",
+        )
+    }
+    pub fn act_note_remove(self) -> &'static str {
+        self.pick(
+            "（从列表移除，对话仍可 --resume）",
+            "(off the list; still in --resume)",
+        )
+    }
+    pub fn act_note_end(self) -> &'static str {
+        self.pick("（连同它启动的子进程）", "(with the processes it started)")
+    }
+    pub fn confirm_act(self) -> &'static str {
+        self.pick("确认？[y/N] ", "Proceed? [y/N] ")
+    }
+    pub fn running_cmd(self, cmd: &str) -> String {
+        match self {
+            Lang::Zh => format!("运行：{cmd}"),
+            Lang::En => format!("Running: {cmd}"),
+        }
+    }
+    pub fn cmd_failed(self, cmd: &str, code: Option<i32>) -> String {
+        let code = code.map_or_else(|| "?".to_string(), |c| c.to_string());
+        match self {
+            Lang::Zh => format!("命令失败（退出码 {code}）：{cmd}"),
+            Lang::En => format!("Command failed (exit {code}): {cmd}"),
+        }
+    }
+    pub fn shell_terminated(self, cmd: &str) -> String {
+        match self {
+            Lang::Zh => format!("已结束：{cmd}"),
+            Lang::En => format!("Ended: {cmd}"),
+        }
+    }
+    pub fn shell_killed(self, cmd: &str) -> String {
+        match self {
+            Lang::Zh => format!("没有响应 SIGTERM，已强制结束：{cmd}"),
+            Lang::En => format!("Ignored SIGTERM, killed: {cmd}"),
+        }
+    }
+    pub fn shell_gone(self, cmd: &str) -> String {
+        match self {
+            Lang::Zh => format!("已不在运行，未做任何操作：{cmd}"),
+            Lang::En => format!("No longer running, nothing sent: {cmd}"),
+        }
+    }
+    pub fn shell_stop_failed(self, cmd: &str, err: &str) -> String {
+        match self {
+            Lang::Zh => format!("结束失败：{cmd}：{err}"),
+            Lang::En => format!("Failed to end {cmd}: {err}"),
+        }
+    }
+    pub fn no_output_to_follow(self) -> &'static str {
+        self.pick(
+            "这条命令没有可查看的输出文件",
+            "This command has no output file to follow",
+        )
+    }
+    pub fn help_tasks(self) -> &'static str {
+        self.pick(
+            "查看和管理后台会话（claude --bg）和会话里的后台命令 [简写: t]",
+            "View and manage background sessions (claude --bg) and shell commands sessions run [alias: t]",
+        )
+    }
+}
+
 /// Command-line help text (`cck --help`).
 impl Lang {
     pub fn help_template(self) -> &'static str {
@@ -359,8 +557,8 @@ impl Lang {
     }
     pub fn help_about(self) -> &'static str {
         self.pick(
-            "Claude Code 工具集：浏览、搜索、恢复和删除本地的 Claude Code 会话",
-            "Claude Code toolkit: browse, search, resume and delete local Claude Code sessions",
+            "Claude Code 工具集：管理本地会话和后台任务",
+            "Claude Code toolkit: manage local sessions and background tasks",
         )
     }
     pub fn help_sessions(self) -> &'static str {

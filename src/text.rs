@@ -57,6 +57,16 @@ pub fn short_time(t: SystemTime) -> String {
     DateTime::<Local>::from(t).format("%m-%d %H:%M").to_string()
 }
 
+/// Compact elapsed time: `45s`, `12m`, `2h13m`, `3d4h`.
+pub fn human_duration(secs: u64) -> String {
+    match secs {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3600 => format!("{}m", s / 60),
+        s if s < 86400 => format!("{}h{}m", s / 3600, s % 3600 / 60),
+        s => format!("{}d{}h", s / 86400, s % 86400 / 3600),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,6 +84,14 @@ mod tests {
         assert_eq!(pad_right("中", 4), "中  ");
         assert_eq!(pad_left("ab", 4), "  ab");
         assert_eq!(pad_right("abcdef", 3), "abcdef");
+    }
+
+    #[test]
+    fn durations() {
+        assert_eq!(human_duration(45), "45s");
+        assert_eq!(human_duration(750), "12m");
+        assert_eq!(human_duration(2 * 3600 + 13 * 60 + 5), "2h13m");
+        assert_eq!(human_duration(3 * 86400 + 4 * 3600), "3d4h");
     }
 
     #[test]

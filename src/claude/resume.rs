@@ -72,14 +72,15 @@ impl Plan {
     }
 }
 
+/// Replaces this process with `cmd`. Only returns on failure.
 #[cfg(unix)]
-fn exec(mut cmd: Command) -> io::Error {
+pub fn exec(mut cmd: Command) -> io::Error {
     use std::os::unix::process::CommandExt;
     cmd.exec()
 }
 
 #[cfg(not(unix))]
-fn exec(mut cmd: Command) -> io::Error {
+pub fn exec(mut cmd: Command) -> io::Error {
     match cmd.status() {
         Ok(status) => std::process::exit(status.code().unwrap_or(1)),
         Err(e) => e,

@@ -2,6 +2,7 @@
 //! joining each project to its sessions. 256-color palette, readable on dark and light
 //! terminal backgrounds (text that must stay legible uses the terminal's own colors).
 
+use crate::claude::jobs::State;
 use crate::claude::parse::Role;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -58,6 +59,57 @@ pub fn seg_style(seg: Seg) -> Style {
         Seg::Mark => Style::default()
             .fg(Color::Green)
             .add_modifier(Modifier::BOLD),
+    }
+}
+
+/// Background session state: blocked ones need you, so they stand out.
+pub fn job_state_style(state: State) -> Style {
+    match state {
+        State::Blocked => fg(214).add_modifier(Modifier::BOLD),
+        State::Working => Style::default()
+            .fg(Color::Green)
+            .add_modifier(Modifier::BOLD),
+        State::Done | State::Other => fg(MUTED),
+    }
+}
+
+/// Background command: running under its session, or orphaned.
+pub fn shell_style(orphan: bool) -> Style {
+    if orphan {
+        fg(214).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+            .fg(Color::Green)
+            .add_modifier(Modifier::BOLD)
+    }
+}
+
+/// Secondary text in a row.
+pub fn note_style() -> Style {
+    fg(MUTED)
+}
+
+/// The SGR escape for the styles used here (foreground color and bold), for plain
+/// stdout output.
+pub fn sgr(style: Style) -> String {
+    let mut codes = Vec::new();
+    if style.add_modifier.contains(Modifier::BOLD) {
+        codes.push("1".to_string());
+    }
+    match style.fg {
+        Some(Color::Indexed(n)) => codes.push(format!("38;5;{n}")),
+        Some(Color::Red) => codes.push("31".into()),
+        Some(Color::Green) => codes.push("32".into()),
+        Some(Color::Yellow) => codes.push("33".into()),
+        Some(Color::Blue) => codes.push("34".into()),
+        Some(Color::Magenta) => codes.push("35".into()),
+        Some(Color::Cyan) => codes.push("36".into()),
+        _ => {}
+    }
+    if codes.is_empty() {
+        String::new()
+    } else {
+        format!("\x1b[{}m", codes.join(";"))
     }
 }
 

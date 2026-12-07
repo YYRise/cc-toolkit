@@ -1,10 +1,13 @@
 //! Access to Claude Code's local data (`~/.claude` by default).
 
 pub mod delete;
+pub mod jobs;
 pub mod parse;
+pub mod procs;
 pub mod resume;
 pub mod running;
 pub mod session;
+pub mod shells;
 
 use std::path::PathBuf;
 
