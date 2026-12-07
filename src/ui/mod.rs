@@ -53,13 +53,21 @@ impl Model {
         self.groups.iter().map(|g| g.sessions.len()).sum()
     }
 
+    /// A session on screen and its group.
+    pub fn find(&self, id: &str) -> Option<(&Session, &Group)> {
+        self.groups
+            .iter()
+            .find_map(|g| g.sessions.iter().find(|s| s.id == id).map(|s| (s, g)))
+    }
+
     pub fn is_running(&self, s: &Session) -> bool {
         self.running.contains(&s.id)
     }
 
     /// First line of every view: scope and counts.
     pub fn summary_line(&self) -> String {
-        format!("{}   {}", self.scope_label(), self.counts_label())
+        let summary = lang().list_summary(self.total(), self.groups.len(), self.all);
+        format!("{}   {summary}", self.scope_label())
     }
 
     /// The project shown, or "all projects".
@@ -70,8 +78,9 @@ impl Model {
         }
     }
 
+    /// Counts only, for the finder header (the layout already shows the order).
     pub fn counts_label(&self) -> String {
-        lang().list_summary(self.total(), self.groups.len(), self.all)
+        lang().list_counts(self.total(), self.groups.len(), self.all)
     }
 }
 

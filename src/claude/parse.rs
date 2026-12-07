@@ -119,8 +119,9 @@ pub enum Role {
     Assistant,
 }
 
-/// The first `max` user/assistant text messages, for the preview pane.
-/// Stops reading as soon as it has enough, so large transcripts stay cheap.
+/// The first `max` user/assistant text messages, for the preview pane
+/// (`usize::MAX` for the full-text index). Stops reading as soon as it has enough,
+/// so large transcripts stay cheap.
 pub fn preview_messages<R: BufRead>(mut reader: R, max: usize) -> io::Result<Vec<(Role, String)>> {
     let mut out = Vec::new();
     let mut line = Vec::with_capacity(64 * 1024);
@@ -130,6 +131,12 @@ pub fn preview_messages<R: BufRead>(mut reader: R, max: usize) -> io::Result<Vec
             break;
         }
         if !contains(&line, br#""type":"user""#) && !contains(&line, br#""type":"assistant""#) {
+            continue;
+        }
+        // Tool results (command output, file contents) are often the biggest lines and
+        // hold no typed text; skip them before parsing. Text quoting this marker is
+        // JSON-escaped (`\"type\"`), so it cannot match here.
+        if contains(&line, br#""type":"tool_result""#) {
             continue;
         }
         if let Some(msg) = message_text(&line) {

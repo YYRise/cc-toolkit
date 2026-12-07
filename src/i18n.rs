@@ -135,22 +135,28 @@ impl Lang {
             Lang::En => format!("── {project} · {count} session{} ──", plural(count)),
         }
     }
-    pub fn list_summary(self, sessions: usize, projects: usize, all: bool) -> String {
+    /// Session and project counts, for the finder header.
+    pub fn list_counts(self, sessions: usize, projects: usize, all: bool) -> String {
         match (self, all) {
-            (Lang::Zh, true) => {
-                format!("共 {sessions} 个会话，{projects} 个项目（按项目分组，最近活跃的项目在前）")
-            }
-            (Lang::Zh, false) => format!("共 {sessions} 个会话（按最近修改排序）"),
+            (Lang::Zh, true) => format!("共 {sessions} 个会话，{projects} 个项目"),
+            (Lang::Zh, false) => format!("共 {sessions} 个会话"),
             (Lang::En, true) => format!(
-                "{sessions} session{} in {projects} project{} (grouped by project, most recently active first)",
+                "{sessions} session{} in {projects} project{}",
                 plural(sessions),
                 plural(projects)
             ),
-            (Lang::En, false) => format!(
-                "{sessions} session{} (most recently modified first)",
-                plural(sessions)
-            ),
+            (Lang::En, false) => format!("{sessions} session{}", plural(sessions)),
         }
+    }
+    /// Counts plus the sort order, for the plain list and the menu.
+    pub fn list_summary(self, sessions: usize, projects: usize, all: bool) -> String {
+        let order = match (self, all) {
+            (Lang::Zh, true) => "（按项目分组，最近活跃的项目在前）",
+            (Lang::Zh, false) => "（按最近修改排序）",
+            (Lang::En, true) => " (grouped by project, most recently active first)",
+            (Lang::En, false) => " (most recently modified first)",
+        };
+        format!("{}{order}", self.list_counts(sessions, projects, all))
     }
 }
 
@@ -159,11 +165,72 @@ impl Lang {
     pub fn search_prompt(self) -> &'static str {
         self.pick("搜索", "search")
     }
-    pub fn fuzzy_keys(self) -> &'static str {
-        self.pick(
-            "↑↓ 移动  Tab 多选  Enter 删除选中  Esc 退出",
-            "↑↓ move  Tab multi-select  Enter delete selected  Esc quit",
-        )
+    pub fn content_prompt(self) -> &'static str {
+        self.pick("搜内容", "content")
+    }
+    /// Key help, two lines: keys acting on the highlighted session, then the rest.
+    /// `content` is true in full-text mode, where Ctrl-T goes back to titles.
+    pub fn fuzzy_keys(self, content: bool) -> &'static str {
+        match (self, content) {
+            (Lang::Zh, false) => {
+                "Enter 恢复  Ctrl-F 分叉恢复  Ctrl-Y 复制命令  Ctrl-T 搜内容\nTab 多选  Ctrl-X 删除  Esc 退出"
+            }
+            (Lang::Zh, true) => {
+                "Enter 恢复  Ctrl-F 分叉恢复  Ctrl-Y 复制命令  Ctrl-T 搜标题\nTab 多选  Ctrl-X 删除  Esc 退出"
+            }
+            (Lang::En, false) => {
+                "Enter resume  Ctrl-F fork  Ctrl-Y copy command  Ctrl-T full text\nTab select  Ctrl-X delete  Esc quit"
+            }
+            (Lang::En, true) => {
+                "Enter resume  Ctrl-F fork  Ctrl-Y copy command  Ctrl-T titles\nTab select  Ctrl-X delete  Esc quit"
+            }
+        }
+    }
+    pub fn indexing(self) -> &'static str {
+        self.pick("正在读取全部对话…", "Reading all conversations…")
+    }
+    pub fn content_scope(self, messages: usize) -> String {
+        match self {
+            Lang::Zh => format!("{messages} 条消息"),
+            Lang::En => format!("{messages} message{}", plural(messages)),
+        }
+    }
+    pub fn preview_message(self) -> &'static str {
+        self.pick("命中的消息", "Matched message")
+    }
+    pub fn resuming(self, cmd: &str) -> String {
+        match self {
+            Lang::Zh => format!("恢复会话：{cmd}"),
+            Lang::En => format!("Resuming: {cmd}"),
+        }
+    }
+    pub fn dir_missing(self, dir: &str) -> String {
+        match self {
+            Lang::Zh => format!("原目录已不存在：{dir}，改在当前目录恢复"),
+            Lang::En => format!("The session's directory is gone: {dir}; resuming from here"),
+        }
+    }
+    pub fn exec_failed(self, bin: &str, err: &str) -> String {
+        match self {
+            Lang::Zh => format!("无法运行 {bin}：{err}"),
+            Lang::En => format!("Cannot run {bin}: {err}"),
+        }
+    }
+    pub fn copied(self, cmd: &str) -> String {
+        match self {
+            Lang::Zh => format!("已复制到剪贴板：{cmd}"),
+            Lang::En => format!("Copied to the clipboard: {cmd}"),
+        }
+    }
+    pub fn no_clipboard(self, cmd: &str) -> String {
+        match self {
+            Lang::Zh => {
+                format!("没有找到剪贴板工具（pbcopy / wl-copy / xclip / xsel），命令如下：\n{cmd}")
+            }
+            Lang::En => format!(
+                "No clipboard tool found (pbcopy / wl-copy / xclip / xsel). The command:\n{cmd}"
+            ),
+        }
     }
     pub fn preview_modified(self) -> &'static str {
         self.pick("修改", "Modified")
@@ -175,10 +242,7 @@ impl Lang {
         self.pick("项目", "Project")
     }
     pub fn preview_group_row(self) -> &'static str {
-        self.pick(
-            "（项目分组标题，不能删除）",
-            "(project group header, cannot be deleted)",
-        )
+        self.pick("（项目分组标题）", "(project group header)")
     }
     pub fn confirm_prompt(self) -> &'static str {
         self.pick(
@@ -295,14 +359,14 @@ impl Lang {
     }
     pub fn help_about(self) -> &'static str {
         self.pick(
-            "Claude Code 工具集：浏览、搜索和删除本地的 Claude Code 会话",
-            "Claude Code toolkit: browse, search and delete local Claude Code sessions",
+            "Claude Code 工具集：浏览、搜索、恢复和删除本地的 Claude Code 会话",
+            "Claude Code toolkit: browse, search, resume and delete local Claude Code sessions",
         )
     }
     pub fn help_sessions(self) -> &'static str {
         self.pick(
-            "浏览、搜索和删除本地会话（/resume 列出的那些）[简写: s]",
-            "Browse, search and delete local sessions (what /resume lists) [alias: s]",
+            "浏览、搜索、恢复和删除本地会话（/resume 列出的那些）[简写: s]",
+            "Browse, search, resume and delete local sessions (what /resume lists) [alias: s]",
         )
     }
     pub fn help_all_projects(self) -> &'static str {

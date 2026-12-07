@@ -1,5 +1,5 @@
-//! Fuzzy finder UI built on skim: type to search, Tab to multi-select, preview pane
-//! with the first messages of the highlighted session.
+//! Fuzzy finder UI built on skim: type to search titles (or, after Ctrl-T, the text of
+//! every message), Enter to resume, Ctrl-X to delete, preview pane on the right.
 
 use super::theme::{self, Seg};
 use super::{
@@ -7,18 +7,22 @@ use super::{
     running_mark,
 };
 use crate::claude::parse::{Role, preview_messages};
+use crate::claude::resume;
 use crate::claude::session::Session;
 use crate::i18n::lang;
 use crate::text::{human_size, pad_left, short_time, truncate};
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use chrono::{DateTime, Local};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use rayon::prelude::*;
+use skim::item::MatchedItem;
 use skim::prelude::*;
 use skim::tui::options::TuiLayout;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 /// A project header line in `--all-projects` mode. Selecting it does nothing.
 struct HeaderRow {
@@ -216,6 +220,28 @@ fn take_chars(line: Line<'_>, n: usize) -> Line<'_> {
     out
 }
 
+/// Drops the first `n` chars of `line`, keeping the styles of the rest.
+fn skip_chars(line: Line<'_>, n: usize) -> Line<'_> {
+    let mut out = Line::default().style(line.style);
+    out.alignment = line.alignment;
+    let mut left = n;
+    for span in line.spans {
+        let count = span.content.chars().count();
+        if left >= count {
+            left -= count;
+            continue;
+        }
+        if left > 0 {
+            let tail: String = span.content.chars().skip(left).collect();
+            out.push_span(Span::styled(tail, span.style));
+            left = 0;
+        } else {
+            out.push_span(span);
+        }
+    }
+    out
+}
+
 fn truncate_chars(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", &s[..i]),
@@ -223,22 +249,93 @@ fn truncate_chars(s: &str, max: usize) -> String {
     }
 }
 
+/// Search titles, or the text of every message (Ctrl-T switches).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Titles,
+    Content,
+}
+
+/// What the key that closed the finder asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Act {
+    Resume,
+    Fork,
+    Copy,
+    Delete,
+    SwitchMode,
+}
+
+/// Keys besides Enter. Each closes skim and reports itself through `accept(<key>)`.
+/// Ctrl-D and Ctrl-G stay skim's "quit", so muscle memory never deletes anything.
+const KEY_BINDS: [(&str, Act); 4] = [
+    ("ctrl-f", Act::Fork),
+    ("ctrl-y", Act::Copy),
+    ("ctrl-x", Act::Delete),
+    ("ctrl-t", Act::SwitchMode),
+];
+
+fn act_of(event: &Event) -> Act {
+    match event {
+        Event::Action(Action::Accept(Some(key))) => KEY_BINDS
+            .iter()
+            .find(|(k, _)| k == key)
+            .map_or(Act::Resume, |&(_, a)| a),
+        _ => Act::Resume,
+    }
+}
+
 pub fn run(model: &mut Model) -> Result<()> {
     let l = lang();
     let color = no_color_unset();
+    let mut mode = Mode::Titles;
+    let mut query = String::new();
+    // Built on the first switch to content mode, kept across switches.
+    let mut index: Option<Vec<Arc<ContentRow>>> = None;
     loop {
         if model.total() == 0 {
             println!("{}", l.no_sessions_left());
             return Ok(());
         }
-        let header = theme::header(&model.scope_label(), &model.counts_label(), l.fuzzy_keys());
+        let (items, counts): (Vec<Arc<dyn SkimItem>>, String) = match mode {
+            Mode::Titles => (rows(model, color), model.counts_label()),
+            Mode::Content => {
+                let index = index.get_or_insert_with(|| {
+                    eprintln!("{}", l.indexing());
+                    content_rows(model, color)
+                });
+                let items = index
+                    .iter()
+                    .map(|r| Arc::clone(r) as Arc<dyn SkimItem>)
+                    .collect();
+                (items, l.content_scope(index.len()))
+            }
+        };
+        let content = mode == Mode::Content;
+        let header = theme::header(&model.scope_label(), &counts, l.fuzzy_keys(content));
+        let label = if content {
+            l.content_prompt()
+        } else {
+            l.search_prompt()
+        };
         let mut builder = SkimOptionsBuilder::default();
         builder
             .multi(true)
             .no_sort(true) // keep project groups and recency order while filtering
+            // Message text is long: fuzzy matching would match almost anything.
+            .exact(content)
+            // Content rows window the text around the match themselves.
+            .no_hscroll(content)
             .layout(TuiLayout::Reverse)
             .height("100%")
-            .prompt(theme::prompt(l.search_prompt()))
+            .prompt(theme::prompt(label))
+            .query(query.clone())
+            .bind(
+                KEY_BINDS
+                    .iter()
+                    .map(|(k, _)| format!("{k}:accept({k})"))
+                    .collect::<Vec<_>>(),
+            )
             .header(if color { header } else { strip_ansi(&header) })
             .selector_icon(theme::POINTER)
             .multi_select_icon(theme::MARKER)
@@ -249,24 +346,61 @@ pub fn run(model: &mut Model) -> Result<()> {
         let options = builder.build().map_err(|e| anyhow!("skim options: {e}"))?;
 
         let (tx, rx): (SkimItemSender, SkimItemReceiver) = unbounded();
-        tx.send(rows(model, color))
-            .map_err(|e| anyhow!("skim send: {e}"))?;
+        tx.send(items).map_err(|e| anyhow!("skim send: {e}"))?;
         drop(tx);
 
         let output = Skim::run_with(options, Some(rx)).map_err(|e| anyhow!("skim: {e}"))?;
         if output.is_abort {
             return Ok(());
         }
-        // Enter without Tab-selecting anything means "the highlighted line".
+        query = output.query.clone();
+        let act = act_of(&output.final_event);
+        match act {
+            Act::SwitchMode => {
+                mode = match mode {
+                    Mode::Titles => Mode::Content,
+                    Mode::Content => Mode::Titles,
+                };
+                continue;
+            }
+            Act::Resume | Act::Fork | Act::Copy => {
+                // These act on the highlighted line only.
+                let Some(id) = output.current.as_ref().and_then(row_session_id) else {
+                    continue; // a group header
+                };
+                let Some((s, g)) = model.find(&id) else {
+                    continue;
+                };
+                let plan = resume::plan(s, g.cwd.as_deref(), act == Act::Fork);
+                let cmd = plan.shell_command();
+                if act == Act::Copy {
+                    if resume::copy_to_clipboard(&cmd) {
+                        println!("{}", l.copied(&cmd));
+                    } else {
+                        println!("{}", l.no_clipboard(&cmd));
+                    }
+                    return Ok(());
+                }
+                if let Some(dir) = &plan.missing_dir {
+                    eprintln!("{}", l.dir_missing(dir));
+                }
+                eprintln!("{}", l.resuming(&cmd));
+                let err = plan.exec();
+                bail!(
+                    "{}",
+                    l.exec_failed(&resume::claude_bin().to_string_lossy(), &err.to_string())
+                );
+            }
+            Act::Delete => {}
+        }
+
+        // Ctrl-X without Tab-selecting anything means "the highlighted line".
         let mut chosen = output.selected_items;
         if chosen.is_empty() {
             chosen.extend(output.current);
         }
-        let ids: Vec<String> = chosen
-            .iter()
-            .filter_map(|m| m.downcast_item::<SessionRow>())
-            .map(|r| r.id.clone())
-            .collect();
+        let mut ids: Vec<String> = chosen.iter().filter_map(row_session_id).collect();
+        ids.dedup(); // content rows of one session are adjacent
         if ids.is_empty() {
             continue; // only group headers were picked
         }
@@ -284,9 +418,178 @@ pub fn run(model: &mut Model) -> Result<()> {
         match prompt(l.return_prompt())? {
             None => return Ok(()),
             Some(a) if a.trim().eq_ignore_ascii_case("q") => return Ok(()),
-            Some(_) => model.reload()?,
+            Some(_) => {
+                model.reload()?;
+                if let Some(index) = &mut index {
+                    index.retain(|r| model.find(&r.id).is_some());
+                }
+            }
         }
     }
+}
+
+/// Session id of a picked line; `None` for group headers.
+fn row_session_id(m: &MatchedItem) -> Option<String> {
+    if let Some(r) = m.downcast_item::<SessionRow>() {
+        return Some(r.id.clone());
+    }
+    m.downcast_item::<ContentRow>().map(|r| r.id.clone())
+}
+
+/// One message in content mode. Only the message text is searched.
+struct ContentRow {
+    id: String,
+    text: String,
+    role: Role,
+    /// Short form for the row; the preview shows the full date.
+    time: String,
+    modified: SystemTime,
+    size: u64,
+    project: String,
+    title: String,
+    color: bool,
+}
+
+/// Chars of context kept before the first match.
+const LEAD: usize = 12;
+
+impl SkimItem for ContentRow {
+    fn text(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.text)
+    }
+
+    fn display(&self, ctx: DisplayContext) -> Line<'_> {
+        let first = first_match(&ctx.matches, &self.text);
+        let width = ctx.container_width;
+        // Highlight on the full text (see SessionRow::display), then show a window
+        // starting a little before the first match.
+        let skip = first.saturating_sub(LEAD);
+        let body = take_chars(
+            skip_chars(ctx.to_line(Cow::Borrowed(&self.text)), skip),
+            width,
+        );
+        let style = |seg| {
+            if self.color {
+                theme::seg_style(seg)
+            } else {
+                Style::default()
+            }
+        };
+        let (who, who_style) = match self.role {
+            Role::User => ("user  ", theme::role_style(Role::User, self.color)),
+            Role::Assistant => ("claude", theme::role_style(Role::Assistant, self.color)),
+        };
+        let mut line = Line::from(vec![
+            Span::styled(self.time.clone(), style(Seg::Time)),
+            Span::raw("  "),
+            Span::styled(self.id[..8].to_string(), style(Seg::Id)),
+            Span::raw("  "),
+            Span::styled(who, who_style),
+            Span::raw("  "),
+        ]);
+        if skip > 0 {
+            line.spans.push(Span::raw("…"));
+        }
+        line.spans.extend(body.spans);
+        line
+    }
+
+    fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
+        if self.color {
+            ItemPreview::AnsiText(self.preview_text())
+        } else {
+            ItemPreview::Text(strip_ansi(&self.preview_text()))
+        }
+    }
+}
+
+impl ContentRow {
+    fn preview_text(&self) -> String {
+        let l = lang();
+        let theme::PreviewColors {
+            title: accent,
+            label: dim,
+            user,
+            assistant,
+        } = theme::PREVIEW;
+        let mut out = format!("\x1b[{accent}m{}\x1b[0m\n\n", self.title);
+        out += &format!("\x1b[{dim}mID\x1b[0m    {}\n", self.id);
+        out += &format!(
+            "\x1b[{dim}m{}\x1b[0m  {}   \x1b[{dim}m{}\x1b[0m  {}\n",
+            l.preview_modified(),
+            DateTime::<Local>::from(self.modified).format("%Y-%m-%d %H:%M"),
+            l.preview_size(),
+            human_size(self.size)
+        );
+        out += &format!(
+            "\x1b[{dim}m{}\x1b[0m  {}\n",
+            l.preview_project(),
+            self.project
+        );
+        out += &format!("\x1b[{dim}m────────────────────────────────────────\x1b[0m\n");
+        let (color, name) = match self.role {
+            Role::User => (user, "user"),
+            Role::Assistant => (assistant, "assistant"),
+        };
+        out += &format!(
+            "\x1b[{dim}m{}\x1b[0m  \x1b[{color}m[{name}]\x1b[0m\n\n{}\n",
+            l.preview_message(),
+            truncate_chars(&self.text, 4000)
+        );
+        out
+    }
+}
+
+/// Char index of the first matched char.
+fn first_match(matches: &Matches, text: &str) -> usize {
+    match matches {
+        Matches::CharIndices(v) => v.first().copied().unwrap_or(0),
+        Matches::CharRange(start, _) => *start,
+        Matches::ByteRange(start, _) => text.get(..*start).map_or(0, |head| head.chars().count()),
+        Matches::None => 0,
+    }
+}
+
+/// Every user/assistant message of every session on screen, read in parallel.
+/// Sessions keep their list order; messages keep their order inside a session.
+fn content_rows(model: &Model, color: bool) -> Vec<Arc<ContentRow>> {
+    let sessions: Vec<(&Session, String)> = model
+        .groups
+        .iter()
+        .flat_map(|g| {
+            let project = project_label(g);
+            g.sessions.iter().map(move |s| (s, project.clone()))
+        })
+        .collect();
+    sessions
+        .par_iter()
+        .map(|(s, project)| {
+            let messages = File::open(&s.path)
+                .and_then(|f| preview_messages(BufReader::with_capacity(256 * 1024, f), usize::MAX))
+                .unwrap_or_default();
+            let time = short_time(s.modified);
+            let title = display_title(s).to_string();
+            messages
+                .into_iter()
+                .map(|(role, text)| {
+                    Arc::new(ContentRow {
+                        id: s.id.clone(),
+                        text,
+                        role,
+                        time: time.clone(),
+                        modified: s.modified,
+                        size: s.size,
+                        project: project.clone(),
+                        title: title.clone(),
+                        color,
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 fn rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
@@ -426,5 +729,45 @@ mod tests {
         assert_eq!(cut.spans[1].style, red);
         assert_eq!(take_chars(line.clone(), 0).spans.len(), 0);
         assert_eq!(take_chars(line, 99).spans.len(), 3);
+    }
+
+    #[test]
+    fn skip_chars_keeps_styles_and_cuts_inside_a_span() {
+        let red = Style::default().fg(Color::Red);
+        let line = Line::from(vec![
+            Span::raw("ab"),
+            Span::styled("运行中", red),
+            Span::raw("cd"),
+        ]);
+        let cut = skip_chars(line.clone(), 3);
+        let text: String = cut.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(text, "行中cd");
+        assert_eq!(cut.spans[0].style, red);
+        assert_eq!(skip_chars(line.clone(), 0).spans.len(), 3);
+        assert_eq!(skip_chars(line, 99).spans.len(), 0);
+    }
+
+    #[test]
+    fn first_match_is_a_char_index() {
+        let text = "幂等键 key";
+        assert_eq!(first_match(&Matches::None, text), 0);
+        assert_eq!(first_match(&Matches::CharIndices(vec![4, 5]), text), 4);
+        assert_eq!(first_match(&Matches::CharRange(2, 3), text), 2);
+        // "幂等键 " is 10 bytes and 4 chars.
+        assert_eq!(first_match(&Matches::ByteRange(10, 13), text), 4);
+        // A byte offset inside a char must not panic.
+        assert_eq!(first_match(&Matches::ByteRange(1, 3), text), 0);
+    }
+
+    #[test]
+    fn keys_map_to_actions() {
+        let accept = |k: Option<&str>| Event::Action(Action::Accept(k.map(String::from)));
+        assert_eq!(act_of(&accept(None)), Act::Resume);
+        assert_eq!(act_of(&accept(Some("ctrl-f"))), Act::Fork);
+        assert_eq!(act_of(&accept(Some("ctrl-y"))), Act::Copy);
+        assert_eq!(act_of(&accept(Some("ctrl-x"))), Act::Delete);
+        assert_eq!(act_of(&accept(Some("ctrl-t"))), Act::SwitchMode);
+        // Ctrl-D stays skim's "quit": it must never be bound to delete.
+        assert!(KEY_BINDS.iter().all(|(k, _)| *k != "ctrl-d"));
     }
 }

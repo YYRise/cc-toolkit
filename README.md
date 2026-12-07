@@ -2,13 +2,16 @@
 
 English | [简体中文](README.zh-CN.md)
 
-`cck` is a small toolkit for Claude Code users. Its first tool, `cck sessions`, lets you browse, search and delete the local conversations that `/resume` lists — something Claude Code itself has no command for.
+`cck` is a small toolkit for Claude Code users. Its first tool, `cck sessions`, lets you browse, search, resume and delete the local conversations that `/resume` lists, across all projects and down to the text of every message. Claude Code itself has no command for deleting them.
+
+![cck sessions: sessions grouped by project, with a preview of the highlighted one](docs/images/titles-en.png)
 
 > Unofficial community tool, not affiliated with Anthropic. It reads Claude Code's local data files, whose format is internal and may change between versions.
 
 ## Features
 
-- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session; Tab to select several, Enter to delete.
+- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session. Enter resumes the session in its own directory; Ctrl-X deletes (Tab to select several).
+- **Full-text search** — Ctrl-T switches to searching what you and Claude wrote in every session, with the matching part of each message shown.
 - **Numbered menu** (`--menu`) — pick by number or range (`3 5 10-12`), `/word` to filter. Works in any terminal.
 - **All projects at once** (`--all-projects`) — grouped by project, most recently active first, labelled with each project's real directory.
 - **Safe by default** — running sessions are marked and never deleted; every delete lists what will go and asks `[y/N]` (default No); nothing is deleted when output is piped.
@@ -47,22 +50,37 @@ Fuzzy finder keys:
 |---|---|
 | typing | filter |
 | ↑ ↓ | move |
+| Enter | resume the highlighted session: runs `claude --resume <id>` in the session's directory |
+| Ctrl-F | resume as a fork (`--fork-session`): a new session id, the original stays as it was |
+| Ctrl-Y | copy the resume command (`cd <dir> && claude --resume <id>`) to the clipboard |
+| Ctrl-T | switch between searching titles and searching message text |
 | Tab | select / unselect (multi-select) |
-| Enter | delete the selected sessions, or the highlighted one if none is selected (asks first) |
+| Ctrl-X | delete the selected sessions, or the highlighted one if none is selected (asks first) |
 | Esc | quit |
+
+Resuming replaces `cck` with `claude`, so when Claude Code exits you are back in your shell. If the session's directory no longer exists, it is resumed from the current directory. A session that is open in another terminal is resumed anyway, as `claude --resume` would; use Ctrl-F to keep the two apart.
+
+Full-text search covers the messages you typed and Claude's replies, not tool output. Matching is by exact substring (case-insensitive unless the query has capitals); several words must all appear.
+
+![Full-text search: each match shows the session, the speaker and the matching text](docs/images/content-en.png)
 
 Numbered menu input: `3 5 7` or `10-15` to delete, `n` / `p` to page, `/word` to filter, `/` to clear the filter, `q` to quit.
 
+`cck s -a -l`:
+
 ```
-All projects   152 sessions in 33 projects (grouped by project, most recently active first)
+All projects   11 sessions in 4 projects (grouped by project, most recently active first)
 
   Modified       Size  ID        Title
-  ── ~/work/my-app · 39 sessions ──
-  12-05 15:48    2.3M  17e3cf9f  Fix flaky login test  ● running
-  12-05 11:11    1.1M  cdb0bf1f  Add JSON column constraints
-  ── ~/notes · 4 sessions ──
-  12-04 20:39    1.0M  3b892090  Weekly summary draft
+  ── ~/code/shop-api · 4 sessions ──
+  12-07 11:27    409K  6513270e  Idempotent order API  ● running
+  12-07 10:04    2.6M  d23f0824  Debug Redis lock timeouts
+  12-07 06:39   14.2M  9531985d  Verify payment webhook signatures
+  ── ~/notes · 2 sessions ──
+  12-07 08:19    204K  a170b338  Notes on threshold signatures
 ```
+
+The screenshots and examples use made-up sessions.
 
 ## What gets deleted
 
@@ -86,6 +104,7 @@ Safety rules: a session is skipped if a live Claude Code process has it open (ch
 |---|---|
 | `CLAUDE_CONFIG_DIR` | Claude Code data directory (default `~/.claude`), same as Claude Code itself |
 | `CCK_LANG` | force the UI language: `zh` or `en` |
+| `CCK_CLAUDE` | command used to resume sessions (default `claude`) |
 
 The `--lang zh|en` option overrides `CCK_LANG` for one run. Without either, the language comes from `LC_ALL`, `LC_MESSAGES`, then `LANG` (and on macOS the system language list): `zh*` shows Chinese, anything else English.
 

@@ -2,6 +2,7 @@
 //! joining each project to its sessions. 256-color palette, readable on dark and light
 //! terminal backgrounds (text that must stay legible uses the terminal's own colors).
 
+use crate::claude::parse::Role;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
@@ -36,10 +37,12 @@ pub fn prompt(label: &str) -> String {
     format!("{label} ❯ ")
 }
 
-/// The sticky header: scope as a pill, counts, then the key help on its own line.
+/// The sticky header: scope as a pill, counts, then the key help (may be several lines).
 pub fn header(scope: &str, counts: &str, keys: &str) -> String {
     format!(
-        "\x1b[1;38;5;235;48;5;{PINK}m {scope} \x1b[0m {counts}\n\x1b[38;5;{MUTED}m{keys}\x1b[0m"
+        "\x1b[1;38;5;235;48;5;{PINK}m {scope} \x1b[0m {counts}\n\x1b[38;5;{MUTED}m{}\x1b[0m",
+        // Color each line on its own: skim renders header lines separately.
+        keys.replace('\n', &format!("\x1b[0m\n\x1b[38;5;{MUTED}m"))
     )
 }
 
@@ -53,6 +56,15 @@ pub fn seg_style(seg: Seg) -> Style {
         Seg::Id => fg(141),
         Seg::Title => Style::default(),
         Seg::Mark => Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+    }
+}
+
+/// The speaker tag of a content-search row.
+pub fn role_style(role: Role, color: bool) -> Style {
+    match (role, color) {
+        (_, false) => Style::default(),
+        (Role::User, true) => fg(117).add_modifier(Modifier::BOLD),
+        (Role::Assistant, true) => fg(222).add_modifier(Modifier::BOLD),
     }
 }
 

@@ -2,6 +2,7 @@
 
 pub mod delete;
 pub mod parse;
+pub mod resume;
 pub mod running;
 pub mod session;
 
