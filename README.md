@@ -19,6 +19,7 @@ English | [简体中文](README.zh-CN.md)
 - **All projects at once** (`--all-projects`) — grouped by project, most recently active first, labelled with each project's real directory.
 - **Safe by default** — running sessions are marked and never deleted; every delete lists what will go and asks `[y/N]` (default No); nothing is deleted when output is piped.
 - **Background tasks** (`cck tasks`) — background sessions with their state (blocked ones first, with what they are waiting for) and shell commands with their owning session and live output, including orphans left running after their session exited.
+- **Claude Code plugin** — ask Claude for "the session where we discussed X" and it searches by content and opens it for you; new sessions warn about favorites that cleanup will delete soon. See "From Claude Code".
 - **Chinese / English UI** (including `--help`), following the system locale; switch with `--lang`.
 - A single self-contained binary for macOS and Linux, no runtime dependencies. Loads 150 sessions (1.6 GB of transcripts) in under a second.
 
@@ -45,6 +46,8 @@ cck s -a                # every project, grouped by project
 cck s -m                # numbered menu instead of the fuzzy finder
 cck s -l                # print the list and exit (default when output is not a terminal)
 cck s --open <ID>       # go to a session without the finder (see "From Claude Code" below)
+cck s --search "kms key" -a  # search message text and print the matches
+cck s -l --json         # JSON output (also with --search)
 cck --lang en s         # English UI for this run (zh or en)
 cck -v                  # version
 ```
@@ -72,9 +75,24 @@ Resuming replaces `cck` with `claude`, so when Claude Code exits you are back in
 - a background session (`claude --bg`): attach to it (`claude attach`);
 - its tab cannot be found (not iTerm, inside tmux, ...): say so and ask whether to resume it here anyway, no by default. Use Ctrl-F to keep the two apart.
 
+Full-text search covers the messages you typed and Claude's replies, not tool output. Matching is by exact substring (case-insensitive unless the query has capitals); several words must all appear.
+
 ### From Claude Code
 
-Claude Code's commands do not run in a terminal, so the finder cannot open there. Let Claude find the session with `cck s -l -a`, then go in with `cck s --open <ID>` (an ID prefix is enough):
+With `cck` installed, install the plugin and just ask Claude for "the session where we discussed X" or to "open that session":
+
+```
+/plugin install cck --marketplace YYRise/cc-toolkit
+```
+
+Before Claude Code 2.1.275 it takes two steps: `/plugin marketplace add YYRise/cc-toolkit`, then `/plugin install cck@cc-toolkit`.
+
+The plugin has two parts:
+
+- **A skill**: Claude finds sessions by content with `cck s --search "<words>" -a --json` and by title or time with `cck s -l -a --json`; when several fit it asks you to pick one in a choice dialog (a table first if there are more than 4), then goes in with `cck s --open <ID>`. It never deletes sessions or edits files under `~/.claude`.
+- **A session-start reminder**: checked once per new session. If Claude Code's `cleanupPeriodDays` cleanup will delete a favorite within 7 days, or background commands are still running after their session exited, one line says so; otherwise nothing is shown.
+
+`cck s --open <ID>` (an ID prefix is enough) goes in according to the session's state:
 
 | Session | What `--open` does |
 |---|---|
@@ -83,11 +101,9 @@ Claude Code's commands do not run in a terminal, so the finder cannot open there
 | not running, of the current directory | print `/resume <id>`; enter it in Claude Code to switch in place |
 | not running, of another directory | `cd <dir> && claude --resume <id>` in a new iTerm tab |
 
-Claude Code's `/resume` only switches to sessions of its own directory; others can only be opened in a new terminal, hence the last two rows. Outside iTerm the command is copied to the clipboard and printed.
+Claude Code's `/resume` only switches to sessions of its own directory; others can only be opened in a new terminal, hence the last two rows. Outside iTerm the command is copied to the clipboard and printed. If macOS asks whether to allow controlling iTerm, allow it.
 
-Add `"Bash(cck s --open:*)"` to `permissions.allow` in `~/.claude/settings.json` so Claude can run it without asking each time. If macOS asks whether to allow controlling iTerm, allow it.
-
-Full-text search covers the messages you typed and Claude's replies, not tool output. Matching is by exact substring (case-insensitive unless the query has capitals); several words must all appear.
+The skill declares `allowed-tools: Bash(cck s:*)`, so `cck s` commands run without asking while the skill is in use; `settings.json` needs no change. That is safe because non-interactive `cck s` only lists, searches and opens sessions; deleting takes Ctrl-X and a confirmation in the finder. In non-interactive `claude -p` runs, also allow the skill itself (`--allowedTools "Skill(cck:cck)"`).
 
 ![Full-text search: each match shows the session, the speaker and the matching text](docs/images/content-en.png)
 

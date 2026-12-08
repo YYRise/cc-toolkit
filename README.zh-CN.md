@@ -19,6 +19,7 @@
 - **所有项目一起看**（`--all-projects`）：按项目分组，最近活跃的项目排在前面，组标题显示项目的真实目录。
 - **默认安全**：运行中的会话会标出来，并且不会被删除；每次删除前都列出清单并询问 `[y/N]`（默认"否"）；输出被管道接走时不会删除任何东西。
 - **后台任务**（`cck tasks`）：后台会话显示状态，阻塞的排在最前，并写明在等你做什么；后台命令显示属于哪个会话和实时输出，会话退出后还在跑的孤儿进程也能找出来。
+- **Claude Code 插件**：直接跟 Claude 说"找一下上次讨论 X 的会话"，它会按内容搜索并帮你打开；新开会话时提醒快被自动清理的收藏。见"在 Claude Code 里使用"。
 - **中英文界面**（包括 `--help`）：跟随系统语言，也可以用 `--lang` 切换。
 - macOS 和 Linux 上都是单个自包含的二进制，没有运行时依赖。加载 150 个会话（1.6 GB 记录）不到 1 秒。
 
@@ -45,6 +46,8 @@ cck s -a                # 所有项目，按项目分组
 cck s -m                # 用编号菜单代替模糊搜索界面
 cck s -l                # 只打印列表就退出（输出不是终端时默认就是这样）
 cck s --open <ID>       # 进入会话，不用界面（见下文"在 Claude Code 里使用"）
+cck s --search "KMS 加密" -a  # 按对话内容搜索并打印结果
+cck s -l --json         # 以 JSON 输出（--search 也可以加）
 cck --lang en s         # 这次用英文界面（zh 或 en）
 cck -v                  # 版本号
 ```
@@ -76,9 +79,24 @@ cck -v                  # 版本号
 - 后台会话（`claude --bg`）：改为接入（`claude attach`）。
 - 找不到它所在的标签（不在 iTerm 中、在 tmux 里等）：先说明情况，再问是否仍在这里恢复，默认不恢复。想让两边互不影响，用 Ctrl-F。
 
+全文搜索只搜你输入的消息和 Claude 的回复，不搜工具输出。按子串精确匹配（查询里没有大写字母时不区分大小写）；输入多个词时，每个词都要出现。
+
 ### 在 Claude Code 里使用
 
-Claude Code 的命令不在终端里运行，用不了模糊搜索界面，可以让 Claude 用 `cck s -l -a` 找会话，再用 `cck s --open <ID>`（ID 给开头几位即可）进去：
+装好 `cck` 后再装插件，就可以直接跟 Claude 说"找一下上次讨论 X 的会话""打开那个会话"：
+
+```
+/plugin install cck --marketplace YYRise/cc-toolkit
+```
+
+Claude Code 2.1.275 之前的版本分两步：`/plugin marketplace add YYRise/cc-toolkit`，再 `/plugin install cck@cc-toolkit`。
+
+插件包含两部分：
+
+- **skill**：Claude 用 `cck s --search "<词>" -a --json` 按内容找、用 `cck s -l -a --json` 按标题和时间找；有多个候选时弹出选项框让你用方向键选（超过 4 个先列表格），再用 `cck s --open <ID>` 进去。它不会删除会话，也不会改 `~/.claude` 里的文件。
+- **启动提醒**：每次新开会话时检查一次。有收藏的会话 7 天内会被 `cleanupPeriodDays` 清理，或者有后台命令所属的会话已经退出、命令还在运行，就显示一行提醒；没有就什么都不显示。
+
+`cck s --open <ID>`（ID 给开头几位即可）按会话的状态决定怎么进去：
 
 | 会话的状态 | `--open` 的做法 |
 |---|---|
@@ -87,11 +105,9 @@ Claude Code 的命令不在终端里运行，用不了模糊搜索界面，可�
 | 没在运行，属于当前目录 | 输出 `/resume <id>`，在 Claude Code 输入框里执行，当前窗口直接切过去 |
 | 没在运行，属于别的目录 | 在新的 iTerm 标签中 `cd <目录> && claude --resume <id>` |
 
-Claude Code 的 `/resume` 只能切到当前目录的会话，别的目录的会话只能在新终端里打开，所以有后两种区别。不在 iTerm 中时，命令会复制到剪贴板并打印出来。
+Claude Code 的 `/resume` 只能切到当前目录的会话，别的目录的会话只能在新终端里打开，所以有后两种区别。不在 iTerm 中时，命令会复制到剪贴板并打印出来。如果 macOS 询问是否允许控制 iTerm，选允许。
 
-在 `~/.claude/settings.json` 的 `permissions.allow` 里加上 `"Bash(cck s --open:*)"`，Claude 调用它时就不用每次确认。如果 macOS 询问是否允许控制 iTerm，选允许。
-
-全文搜索只搜你输入的消息和 Claude 的回复，不搜工具输出。按子串精确匹配（查询里没有大写字母时不区分大小写）；输入多个词时，每个词都要出现。
+skill 声明了 `allowed-tools: Bash(cck s:*)`：只在这个 skill 用到时，`cck s` 的命令不用每次确认，不需要改 `settings.json`。这样放行是安全的：非交互的 `cck s` 只会列出、搜索和打开会话，删除只能在界面里按 Ctrl-X 并确认。用 `claude -p` 非交互运行时，还要放行 skill 本身（`--allowedTools "Skill(cck:cck)"`）。
 
 ![全文搜索：每条命中显示所在会话、说话的一方和匹配的文字](docs/images/content-zh.png)
 

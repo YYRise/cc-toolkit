@@ -205,3 +205,117 @@ fn piped_list_has_no_color_codes() {
     assert!(out.contains("● running"), "{out}");
     assert!(!out.contains('\x1b'), "{out:?}");
 }
+
+/// `cck` with the fixture's config and a private favorites file.
+fn cck_with(config: &Path, cwd: &Path, data: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cck"));
+    cmd.args(args)
+        .current_dir(cwd)
+        .env("CLAUDE_CONFIG_DIR", config)
+        .env("XDG_DATA_HOME", data)
+        .env("PWD", cwd)
+        .env("LANG", "en_US.UTF-8")
+        .env_remove("LC_ALL")
+        .env_remove("LC_MESSAGES");
+    cmd
+}
+
+#[test]
+fn json_list_and_content_search() {
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd = cwd.path().canonicalize().unwrap();
+    let config = fixture(&cwd, 2);
+    let data = tempfile::tempdir().unwrap();
+    let project = fs::read_dir(config.path().join("projects"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let first = project.join("00000000-0000-4000-8000-000000000000.jsonl");
+    let mut text = fs::read_to_string(&first).unwrap();
+    text +=
+        r#"{"type":"user","message":{"role":"user","content":"Rotate the KMS key every year"}}"#;
+    text += "\n";
+    fs::write(&first, text).unwrap();
+
+    let out = cck_with(config.path(), &cwd, data.path(), &["s", "--json"])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let sessions = v["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 2);
+    assert!(
+        sessions
+            .iter()
+            .all(|s| s["favorite"] == false && s["days_left"] == 30)
+    );
+
+    let out = cck_with(
+        config.path(),
+        &cwd,
+        data.path(),
+        &["s", "--search", "kms YEAR", "--json"],
+    )
+    .output()
+    .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let hits = v["sessions"].as_array().unwrap();
+    assert_eq!(hits.len(), 1, "{v}");
+    assert_eq!(hits[0]["id"], "00000000-0000-4000-8000-000000000000");
+    assert_eq!(hits[0]["matches"], 1);
+    assert_eq!(hits[0]["snippets"][0]["role"], "user");
+
+    let out = cck_with(
+        config.path(),
+        &cwd,
+        data.path(),
+        &["s", "--search", "nothing-like-this"],
+    )
+    .output()
+    .unwrap();
+    assert!(
+        String::from_utf8(out.stdout)
+            .unwrap()
+            .starts_with("0 sessions matched")
+    );
+}
+
+#[test]
+fn session_start_hook_warns_about_expiring_favorites() {
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd = cwd.path().canonicalize().unwrap();
+    let config = fixture(&cwd, 1);
+    let data = tempfile::tempdir().unwrap();
+    let hook = |config: &Path| {
+        let out = cck_with(config, &cwd, data.path(), &["hook", "session-start"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    // No favorites: nothing about them.
+    assert!(!hook(config.path()).contains("favorite"));
+
+    let favorites = data.path().join("cck/favorites.json");
+    fs::create_dir_all(favorites.parent().unwrap()).unwrap();
+    fs::write(
+        &favorites,
+        r#"{"version":1,"sessions":["00000000-0000-4000-8000-000000000000"]}"#,
+    )
+    .unwrap();
+    // 30 days left: still nothing. With a 5-day period it is close enough to mention.
+    assert!(!hook(config.path()).contains("favorite"));
+    fs::write(
+        config.path().join("settings.json"),
+        r#"{"cleanupPeriodDays":5}"#,
+    )
+    .unwrap();
+    let out = hook(config.path());
+    let v: serde_json::Value = serde_json::from_str(out.trim()).unwrap();
+    let msg = v["systemMessage"].as_str().unwrap();
+    assert!(
+        msg.contains("1 favorite session") && msg.contains("\"title 0\""),
+        "{msg}"
+    );
+}

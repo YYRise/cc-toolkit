@@ -1,0 +1,16 @@
+{
+  "name": "cc-toolkit",
+  "owner": {
+    "name": "YYRise"
+  },
+  "metadata": {
+    "description": "Tools for Claude Code sessions on this machine"
+  },
+  "plugins": [
+    {
+      "name": "cck",
+      "source": "./plugin",
+      "description": "Find, search and reopen past Claude Code sessions with the cck CLI; warns at session start about favorites that cleanup will delete soon"
+    }
+  ]
+}

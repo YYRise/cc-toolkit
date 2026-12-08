@@ -379,6 +379,58 @@ impl Lang {
             Lang::En => format!("{n} sessions have IDs starting with {id}; give more of it"),
         }
     }
+    pub fn search_empty(self) -> &'static str {
+        self.pick("搜索内容为空", "Nothing to search for")
+    }
+    pub fn search_summary(self, sessions: usize, messages: usize) -> String {
+        match self {
+            Lang::Zh => format!("{sessions} 个会话命中，共 {messages} 条消息"),
+            Lang::En => format!(
+                "{sessions} {} matched, {messages} {} in all",
+                by_count(sessions, "session", "sessions"),
+                by_count(messages, "message", "messages")
+            ),
+        }
+    }
+    /// One favorite in the session-start warning.
+    pub fn expiring_item(self, title: &str, days: i64) -> String {
+        match (self, days) {
+            (Lang::Zh, d) if d <= 0 => format!("「{title}」随时可能被清理"),
+            (Lang::Zh, d) => format!("「{title}」还剩约 {d} 天"),
+            (Lang::En, d) if d <= 0 => format!("\"{title}\" may go any time"),
+            (Lang::En, d) => format!(
+                "\"{title}\" in about {d} {}",
+                by_count(d as usize, "day", "days")
+            ),
+        }
+    }
+    pub fn favorites_expiring(self, items: &[String], period: u64) -> String {
+        match self {
+            Lang::Zh => format!(
+                "cck：{} 个收藏的会话快被 Claude Code 自动清理了：{}。继续对话会重新计时；想长期保留，把 ~/.claude/settings.json 的 cleanupPeriodDays（现为 {period}）调大",
+                items.len(),
+                items.join("、")
+            ),
+            Lang::En => format!(
+                "cck: Claude Code's cleanup will soon delete {} favorite {}: {}. Continuing a session restarts its clock; to keep sessions longer, raise cleanupPeriodDays (now {period}) in ~/.claude/settings.json",
+                items.len(),
+                by_count(items.len(), "session", "sessions"),
+                items.join(", ")
+            ),
+        }
+    }
+    pub fn orphan_commands(self, n: usize) -> String {
+        match self {
+            Lang::Zh => {
+                format!("cck：{n} 个后台命令所属的会话已经退出，命令还在运行，用 cck t 查看")
+            }
+            Lang::En => format!(
+                "cck: {n} background {} still running after {} session exited; see cck t",
+                by_count(n, "command is", "commands are"),
+                by_count(n, "its", "their")
+            ),
+        }
+    }
     pub fn preview_modified(self) -> &'static str {
         self.pick("修改", "Modified")
     }
@@ -842,6 +894,20 @@ Keys of each screen: cck s --help, cck t --help",
              directory, print the /resume command instead",
         )
     }
+    pub fn help_search(self) -> &'static str {
+        self.pick(
+            "按对话内容搜索并打印结果：一条消息（或标题）包含所有词即命中，不分大小写；\n\
+             配合 -a 搜所有项目",
+            "Search message text and print the matches: a message (or title) matches when\n\
+             it contains every word, ignoring case; add -a to search every project",
+        )
+    }
+    pub fn help_json(self) -> &'static str {
+        self.pick(
+            "以 JSON 输出列表或搜索结果（供脚本和 Claude Code 使用）",
+            "Print the list or the search results as JSON (for scripts and Claude Code)",
+        )
+    }
     pub fn help_lang(self) -> &'static str {
         self.pick(
             "界面语言：zh 或 en（默认跟随系统）",
@@ -854,6 +920,11 @@ Keys of each screen: cck s --help, cck t --help",
     pub fn help_help(self) -> &'static str {
         self.pick("打印帮助", "Print help")
     }
+}
+
+/// `one` or `many`, by `n`.
+fn by_count(n: usize, one: &'static str, many: &'static str) -> &'static str {
+    if n == 1 { one } else { many }
 }
 
 fn plural(n: usize) -> &'static str {

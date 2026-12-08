@@ -32,6 +32,15 @@ enum Command {
     Sessions(SessionsArgs),
     #[command(alias = "t")]
     Tasks(TasksArgs),
+    /// Run by Claude Code hooks (see the plugin in the repository).
+    #[command(hide = true)]
+    Hook(HookArgs),
+}
+
+#[derive(clap::Args)]
+struct HookArgs {
+    #[arg(value_parser = ["session-start"])]
+    event: String,
 }
 
 #[derive(clap::Args)]
@@ -48,8 +57,12 @@ struct SessionsArgs {
     menu: bool,
     #[arg(short, long)]
     list: bool,
-    #[arg(long, value_name = "ID", conflicts_with_all = ["menu", "list", "all_projects"])]
+    #[arg(long, value_name = "ID", conflicts_with_all = ["menu", "list", "all_projects", "search", "json"])]
     open: Option<String>,
+    #[arg(long, value_name = "TEXT", conflicts_with_all = ["menu", "list"])]
+    search: Option<String>,
+    #[arg(long, conflicts_with = "menu")]
+    json: bool,
 }
 
 fn main() -> Result<()> {
@@ -75,6 +88,13 @@ fn main() -> Result<()> {
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     match cli.command {
         Command::Sessions(args) => sessions(args),
+        Command::Hook(_) => {
+            // Never fail: a hook must not get in the way of starting a session.
+            if let Ok(model) = ui::Model::load(claude::config_dir(), PathBuf::from("/"), true) {
+                ui::report::session_start(&model);
+            }
+            Ok(())
+        }
         Command::Tasks(args) => {
             let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
             ui::tasks::run(claude::config_dir(), args.list || !interactive)
@@ -132,7 +152,9 @@ fn localized_command(l: Lang) -> clap::Command {
                     .mut_arg("all_projects", |a| a.help(l.help_all_projects()))
                     .mut_arg("menu", |a| a.help(l.help_menu()))
                     .mut_arg("list", |a| a.help(l.help_list()))
-                    .mut_arg("open", |a| a.help(l.help_open())),
+                    .mut_arg("open", |a| a.help(l.help_open()))
+                    .mut_arg("search", |a| a.help(l.help_search()))
+                    .mut_arg("json", |a| a.help(l.help_json())),
             )
         })
         .mut_subcommand("tasks", |s| {
@@ -162,6 +184,12 @@ fn sessions(args: SessionsArgs) -> Result<()> {
         return ui::open::run(&model, id, &cwd);
     }
     let mut model = ui::Model::load(config.clone(), cwd.clone(), args.all_projects)?;
+    if let Some(query) = &args.search {
+        return ui::report::search(&model, query, args.json);
+    }
+    if args.json {
+        return ui::report::print_json(&model);
+    }
     if model.total() == 0 && !args.all_projects {
         let dir = config.join("projects").join(encode_project_dir(&cwd));
         eprintln!("{}", lang().no_sessions_here(&dir.display().to_string()));

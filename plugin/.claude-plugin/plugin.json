@@ -1,0 +1,12 @@
+{
+  "name": "cck",
+  "version": "0.1.6",
+  "description": "Find, search and reopen past Claude Code sessions with the cck CLI; warns at session start about favorites that cleanup will delete soon",
+  "author": {
+    "name": "YYRise"
+  },
+  "homepage": "https://github.com/YYRise/cc-toolkit",
+  "repository": "https://github.com/YYRise/cc-toolkit",
+  "license": "MIT",
+  "keywords": ["sessions", "resume", "search", "cli"]
+}

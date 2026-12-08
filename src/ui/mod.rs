@@ -4,6 +4,7 @@
 pub mod fuzzy;
 pub mod menu;
 pub mod open;
+pub mod report;
 pub mod tasks;
 pub mod theme;
 
