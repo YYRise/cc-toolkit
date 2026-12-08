@@ -3,6 +3,7 @@
 
 pub mod fuzzy;
 pub mod menu;
+pub mod open;
 pub mod tasks;
 pub mod theme;
 

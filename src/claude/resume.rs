@@ -1,5 +1,6 @@
 //! Resuming a session: run `claude --resume <id>` in the session's own directory.
 
+use super::running::Registration;
 use super::session::Session;
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -70,6 +71,48 @@ impl Plan {
         }
         exec(cmd)
     }
+}
+
+/// Where a session is when the user asks to go to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// Not running: resume it.
+    Idle,
+    /// A background session (`claude --bg`): `claude attach <job>` reaches it.
+    Background { job: String },
+    /// An interactive process, on terminal `tty` (`None` if it has none we can see).
+    /// Resuming it again would have two processes writing one transcript.
+    Running { pid: i64, tty: Option<String> },
+}
+
+/// Finds where session `id` runs among the live `regs`. `tty_of` looks up a pid's
+/// terminal (a parameter so tests need no processes).
+pub fn place(id: &str, regs: &[Registration], tty_of: impl Fn(i64) -> Option<String>) -> Place {
+    let mine: Vec<&Registration> = regs.iter().filter(|r| r.session_id == id).collect();
+    if let Some(job) = mine.iter().find_map(|r| r.job_id.clone()) {
+        return Place::Background { job };
+    }
+    match mine.first() {
+        Some(r) => Place::Running {
+            pid: r.pid,
+            tty: tty_of(r.pid),
+        },
+        None => Place::Idle,
+    }
+}
+
+/// `claude attach <job>`, for running in a shell.
+pub fn attach_command(job: &str) -> String {
+    [claude_bin().to_string_lossy().as_ref(), "attach", job]
+        .map(shell_quote)
+        .join(" ")
+}
+
+/// Replaces this process with `claude attach <job>`. Only returns on failure.
+pub fn exec_attach(job: &str) -> io::Error {
+    let mut cmd = Command::new(claude_bin());
+    cmd.args(["attach", job]);
+    exec(cmd)
 }
 
 /// Replaces this process with `cmd`. Only returns on failure.
@@ -150,6 +193,42 @@ mod tests {
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
         assert_eq!(shell_quote("/Users/me/个人资料"), "'/Users/me/个人资料'");
         assert_eq!(shell_quote(""), "''");
+    }
+
+    fn reg(pid: i64, id: &str, job: Option<&str>) -> Registration {
+        Registration {
+            pid,
+            session_id: id.into(),
+            name: None,
+            job_id: job.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn places_running_sessions() {
+        let tty = |pid: i64| (pid == 7).then(|| "/dev/ttys007".to_string());
+        let regs = [
+            reg(7, "a", None),
+            reg(8, "b", None),
+            reg(9, "c", None),
+            reg(10, "c", Some("job-c")),
+        ];
+        assert_eq!(
+            place("a", &regs, tty),
+            Place::Running {
+                pid: 7,
+                tty: Some("/dev/ttys007".into())
+            }
+        );
+        assert_eq!(place("b", &regs, tty), Place::Running { pid: 8, tty: None });
+        // A background session wins over an interactive process on the same id.
+        assert_eq!(
+            place("c", &regs, tty),
+            Place::Background {
+                job: "job-c".into()
+            }
+        );
+        assert_eq!(place("d", &regs, tty), Place::Idle);
     }
 
     #[test]

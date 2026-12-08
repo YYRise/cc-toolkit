@@ -243,16 +243,16 @@ impl Lang {
     pub fn fuzzy_keys(self, content: bool) -> &'static str {
         match (self, content) {
             (Lang::Zh, false) => {
-                "Enter 恢复  Ctrl-F 分叉恢复  Ctrl-Y 复制命令  Ctrl-T 搜内容\nTab 多选  Ctrl-O 收藏  Ctrl-X 删除  Ctrl-S 排序  Esc 退出"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜内容\nTab 多选  Ctrl-O 收藏  Ctrl-X 删除  Ctrl-S 排序  Esc 退出"
             }
             (Lang::Zh, true) => {
-                "Enter 恢复  Ctrl-F 分叉恢复  Ctrl-Y 复制命令  Ctrl-T 搜标题\nTab 多选  Ctrl-O 收藏  Ctrl-X 删除  Esc 退出"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜标题\nTab 多选  Ctrl-O 收藏  Ctrl-X 删除  Esc 退出"
             }
             (Lang::En, false) => {
-                "Enter resume  Ctrl-F fork  Ctrl-Y copy command  Ctrl-T full text\nTab select  Ctrl-O favorite  Ctrl-X delete  Ctrl-S sort  Esc quit"
+                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T text\nTab select  Ctrl-O favorite  Ctrl-X delete  Ctrl-S sort  Esc quit"
             }
             (Lang::En, true) => {
-                "Enter resume  Ctrl-F fork  Ctrl-Y copy command  Ctrl-T titles\nTab select  Ctrl-O favorite  Ctrl-X delete  Esc quit"
+                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T titles\nTab select  Ctrl-O favorite  Ctrl-X delete  Esc quit"
             }
         }
     }
@@ -300,6 +300,83 @@ impl Lang {
             Lang::En => format!(
                 "No clipboard tool found (pbcopy / wl-copy / xclip / xsel). The command:\n{cmd}"
             ),
+        }
+    }
+    pub fn switched_to_tab(self) -> &'static str {
+        self.pick(
+            "会话正在运行，已切换到它所在的 iTerm 标签",
+            "The session is running; switched to its iTerm tab",
+        )
+    }
+    pub fn running_unreachable(self, pid: i64, tty: Option<&str>) -> String {
+        match (self, tty) {
+            (Lang::Zh, Some(t)) => {
+                format!("会话正在运行（pid {pid}，终端 {t}），但没有找到它所在的 iTerm 标签")
+            }
+            (Lang::Zh, None) => format!("会话正在运行（pid {pid}），但没有找到它的终端"),
+            (Lang::En, Some(t)) => {
+                format!("The session is running (pid {pid}, terminal {t}), but no iTerm tab has it")
+            }
+            (Lang::En, None) => {
+                format!("The session is running (pid {pid}), but its terminal was not found")
+            }
+        }
+    }
+    pub fn resume_anyway_prompt(self) -> &'static str {
+        self.pick(
+            "仍要在这里恢复吗？两个进程会同时写这个会话 [y/N] ",
+            "Resume it here anyway? Two processes would write the same session [y/N] ",
+        )
+    }
+    pub fn attaching(self, cmd: &str) -> String {
+        match self {
+            Lang::Zh => format!("会话在后台运行，接入：{cmd}"),
+            Lang::En => format!("The session runs in the background; attaching: {cmd}"),
+        }
+    }
+    pub fn opened_tab(self, cmd: &str) -> String {
+        match self {
+            Lang::Zh => format!("已在新的 iTerm 标签中运行：{cmd}"),
+            Lang::En => format!("Running in a new iTerm tab: {cmd}"),
+        }
+    }
+    pub fn no_iterm(self, cmd: &str, copied: bool) -> String {
+        match (self, copied) {
+            (Lang::Zh, true) => {
+                format!("不在 iTerm 中，没法打开新标签。命令已复制到剪贴板：\n{cmd}")
+            }
+            (Lang::Zh, false) => format!("不在 iTerm 中，没法打开新标签。命令如下：\n{cmd}"),
+            (Lang::En, true) => {
+                format!("Not in iTerm, so no new tab. The command is on the clipboard:\n{cmd}")
+            }
+            (Lang::En, false) => format!("Not in iTerm, so no new tab. The command:\n{cmd}"),
+        }
+    }
+    pub fn iterm_failed(self, err: &str) -> String {
+        match self {
+            Lang::Zh => format!("操作 iTerm 失败：{err}"),
+            Lang::En => format!("Could not control iTerm: {err}"),
+        }
+    }
+    /// For `--open` from Claude Code, when the session belongs to the current directory.
+    pub fn slash_resume(self, id: &str) -> String {
+        match self {
+            Lang::Zh => format!("会话属于当前目录，在 Claude Code 中输入：\n/resume {id}"),
+            Lang::En => format!(
+                "The session belongs to this directory. In Claude Code, enter:\n/resume {id}"
+            ),
+        }
+    }
+    pub fn open_not_found(self, id: &str) -> String {
+        match self {
+            Lang::Zh => format!("没有找到会话：{id}"),
+            Lang::En => format!("No session found: {id}"),
+        }
+    }
+    pub fn open_ambiguous(self, id: &str, n: usize) -> String {
+        match self {
+            Lang::Zh => format!("{n} 个会话的 ID 以 {id} 开头，请多给几位"),
+            Lang::En => format!("{n} sessions have IDs starting with {id}; give more of it"),
         }
     }
     pub fn preview_modified(self) -> &'static str {
@@ -665,15 +742,17 @@ impl Lang {
     pub fn help_root_after(self) -> &'static str {
         self.pick(
             "常用:
-  cck s        当前目录所属项目的会话
-  cck s -a     所有项目的会话（Ctrl-O 收藏，Ctrl-S 按大小排序）
-  cck t        后台会话和后台命令
+  cck s              当前目录所属项目的会话
+  cck s -a           所有项目的会话（Ctrl-O 收藏，Ctrl-S 按大小排序）
+  cck s --open <ID>  进入会话：运行中的切到它的 iTerm 标签，否则在新标签恢复
+  cck t              后台会话和后台命令
 
 各界面的按键说明: cck s --help、cck t --help",
             "Examples:
-  cck s        sessions of the project in the current directory
-  cck s -a     sessions of every project (Ctrl-O favorite, Ctrl-S sort by size)
-  cck t        background sessions and commands
+  cck s              sessions of the project in the current directory
+  cck s -a           sessions of every project (Ctrl-O favorite, Ctrl-S sort by size)
+  cck s --open <ID>  go to a session: its iTerm tab if running, else a new tab
+  cck t              background sessions and commands
 
 Keys of each screen: cck s --help, cck t --help",
         )
@@ -682,7 +761,9 @@ Keys of each screen: cck s --help, cck t --help",
     pub fn help_sessions_keys(self) -> &'static str {
         self.pick(
             "按键（模糊搜索界面）:
-  Enter   恢复光标所在的会话（在会话原来的目录里）
+  Enter   恢复光标所在的会话（在会话原来的目录里）；会话正在运行时，
+          切换到它所在的 iTerm 标签，后台会话则接入（claude attach）
+  Ctrl-V  在新的 iTerm 标签中打开，列表保留（Option 键设为 Esc+ 时也可用 Alt-Enter）
   Ctrl-F  分叉恢复：新的会话 ID，原会话不变
   Ctrl-Y  复制恢复命令
   Ctrl-T  切换搜标题 / 搜对话内容
@@ -694,7 +775,10 @@ Keys of each screen: cck s --help, cck t --help",
           记录已不存在的残留也会列出并一起清理
   Esc     退出",
             "Keys (fuzzy finder):
-  Enter   resume the highlighted session (in its own directory)
+  Enter   resume the highlighted session (in its own directory); if it is running,
+          switch to its iTerm tab, or attach to it if it runs in the background
+  Ctrl-V  open it in a new iTerm tab and keep the list (also Alt-Enter when the
+          Option key sends Esc+)
   Ctrl-F  fork: resume under a new session ID, the original stays unchanged
   Ctrl-Y  copy the resume command
   Ctrl-T  switch between searching titles and message text
@@ -745,6 +829,17 @@ Keys of each screen: cck s --help, cck t --help",
         self.pick(
             "只打印列表就退出（输出不是终端时默认如此）",
             "Print the list and exit (also the default when output is not a terminal)",
+        )
+    }
+    pub fn help_open(self) -> &'static str {
+        self.pick(
+            "进入会话（可只给 ID 开头几位），供 Claude Code 等无法用界面的场合：\n\
+             正在运行的切到它的 iTerm 标签；否则在新标签恢复；\n\
+             在 Claude Code 里且会话属于当前目录时，给出 /resume 命令",
+            "Go to a session (an ID prefix is enough), for places like Claude Code where\n\
+             the finder cannot run: switch to its iTerm tab if it is running, otherwise\n\
+             resume it in a new tab; from Claude Code, for a session of the current\n\
+             directory, print the /resume command instead",
         )
     }
     pub fn help_lang(self) -> &'static str {

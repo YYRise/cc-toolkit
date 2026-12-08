@@ -13,7 +13,7 @@ English | [简体中文](README.zh-CN.md)
 
 ## Features
 
-- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session. Enter resumes the session in its own directory; Ctrl-X deletes (Tab to select several); Ctrl-S sorts by size to find what takes the most space; Ctrl-O marks favorites, which are listed first.
+- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session. Enter resumes the session in its own directory, or switches to its iTerm tab if it is running; Ctrl-V opens it in a new iTerm tab; Ctrl-X deletes (Tab to select several); Ctrl-S sorts by size to find what takes the most space; Ctrl-O marks favorites, which are listed first.
 - **Full-text search** — Ctrl-T switches to searching what you and Claude wrote in every session, with the matching part of each message shown.
 - **Numbered menu** (`--menu`) — pick by number or range (`3 5 10-12`), `/word` to filter. Works in any terminal.
 - **All projects at once** (`--all-projects`) — grouped by project, most recently active first, labelled with each project's real directory.
@@ -44,6 +44,7 @@ cck sessions            # sessions of the project in the current directory (alia
 cck s -a                # every project, grouped by project
 cck s -m                # numbered menu instead of the fuzzy finder
 cck s -l                # print the list and exit (default when output is not a terminal)
+cck s --open <ID>       # go to a session without the finder (see "From Claude Code" below)
 cck --lang en s         # English UI for this run (zh or en)
 cck -v                  # version
 ```
@@ -54,7 +55,8 @@ Fuzzy finder keys:
 |---|---|
 | typing | filter |
 | ↑ ↓ | move |
-| Enter | resume the highlighted session: runs `claude --resume <id>` in the session's directory |
+| Enter | resume the highlighted session: runs `claude --resume <id>` in the session's directory; if it is running, switch to its iTerm tab |
+| Ctrl-V | open the highlighted session in a new iTerm tab and keep the list, to open more (also Alt-Enter when iTerm's Option key sends Esc+) |
 | Ctrl-F | resume as a fork (`--fork-session`): a new session id, the original stays as it was |
 | Ctrl-Y | copy the resume command (`cd <dir> && claude --resume <id>`) to the clipboard |
 | Ctrl-T | switch between searching titles and searching message text |
@@ -64,7 +66,26 @@ Fuzzy finder keys:
 | Ctrl-X | delete the selected sessions, or the highlighted one if none is selected (asks first) |
 | Esc | quit |
 
-Resuming replaces `cck` with `claude`, so when Claude Code exits you are back in your shell. If the session's directory no longer exists, it is resumed from the current directory. A session that is open in another terminal is resumed anyway, as `claude --resume` would; use Ctrl-F to keep the two apart.
+Resuming replaces `cck` with `claude`, so when Claude Code exits you are back in your shell. If the session's directory no longer exists, it is resumed from the current directory. A running session is not resumed a second time (two processes would write one transcript):
+
+- open in iTerm: switch to its tab (matched by the process's terminal device);
+- a background session (`claude --bg`): attach to it (`claude attach`);
+- its tab cannot be found (not iTerm, inside tmux, ...): say so and ask whether to resume it here anyway, no by default. Use Ctrl-F to keep the two apart.
+
+### From Claude Code
+
+Claude Code's commands do not run in a terminal, so the finder cannot open there. Let Claude find the session with `cck s -l -a`, then go in with `cck s --open <ID>` (an ID prefix is enough):
+
+| Session | What `--open` does |
+|---|---|
+| running | switch to its iTerm tab; if none has it, fail instead of opening a second copy |
+| running in the background | `claude attach` in a new iTerm tab |
+| not running, of the current directory | print `/resume <id>`; enter it in Claude Code to switch in place |
+| not running, of another directory | `cd <dir> && claude --resume <id>` in a new iTerm tab |
+
+Claude Code's `/resume` only switches to sessions of its own directory; others can only be opened in a new terminal, hence the last two rows. Outside iTerm the command is copied to the clipboard and printed.
+
+Add `"Bash(cck s --open:*)"` to `permissions.allow` in `~/.claude/settings.json` so Claude can run it without asking each time. If macOS asks whether to allow controlling iTerm, allow it.
 
 Full-text search covers the messages you typed and Claude's replies, not tool output. Matching is by exact substring (case-insensitive unless the query has capitals); several words must all appear.
 

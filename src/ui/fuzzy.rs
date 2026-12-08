@@ -2,13 +2,14 @@
 //! every message), Enter to resume, Ctrl-O to mark favorites, Ctrl-X to delete, Ctrl-S
 //! to sort by time or size, preview pane on the right.
 
+use super::open::{self, Went};
 use super::theme::{self, Seg};
 use super::{
     Heading, Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset,
     project_label, prompt, running_mark, update_favorites,
 };
 use crate::claude::parse::{Role, preview_messages};
-use crate::claude::resume;
+use crate::claude::resume::{self, Place};
 use crate::claude::session::Session;
 use crate::i18n::lang;
 use crate::text::{human_size, pad_left, pad_right, short_time, truncate};
@@ -287,11 +288,16 @@ enum Act {
     SwitchMode,
     Sort,
     Favorite,
+    NewTab,
 }
 
 /// Keys besides Enter. Each closes skim and reports itself through `accept(<key>)`.
 /// Ctrl-D and Ctrl-G stay skim's "quit", so muscle memory never deletes anything.
-const KEY_BINDS: [(&str, Act); 6] = [
+/// Alt-Enter only arrives when the terminal's Option key sends Esc+ (not iTerm's
+/// default), so Ctrl-V does the same.
+const KEY_BINDS: [(&str, Act); 8] = [
+    ("ctrl-v", Act::NewTab),
+    ("alt-enter", Act::NewTab),
     ("ctrl-f", Act::Fork),
     ("ctrl-y", Act::Copy),
     ("ctrl-o", Act::Favorite),
@@ -399,7 +405,7 @@ pub fn run(model: &mut Model) -> Result<()> {
                 };
                 continue;
             }
-            Act::Resume | Act::Fork | Act::Copy => {
+            Act::Resume | Act::Fork | Act::Copy | Act::NewTab => {
                 // These act on the highlighted line only.
                 let Some(id) = output.current.as_ref().and_then(row_session_id) else {
                     continue; // a group header
@@ -407,6 +413,51 @@ pub fn run(model: &mut Model) -> Result<()> {
                 let Some((s, g)) = model.find(&id) else {
                     continue;
                 };
+                if act == Act::NewTab {
+                    // The list stays, to open more; come back only to read a notice.
+                    let notice = match open::in_new_tab(model, s, g.cwd.as_deref()) {
+                        Ok(Went::There) => continue,
+                        Ok(Went::Notice(m)) => m,
+                        Err(e) => format!("{e:#}"),
+                    };
+                    eprintln!("{notice}");
+                    match prompt(l.return_prompt())? {
+                        Some(a) if !a.trim().eq_ignore_ascii_case("q") => continue,
+                        _ => return Ok(()),
+                    }
+                }
+                if act == Act::Resume {
+                    match open::place_of(model, &s.id) {
+                        Place::Running { pid, tty } => {
+                            match open::focus(tty.as_deref()) {
+                                Ok(true) => {
+                                    println!("{}", l.switched_to_tab());
+                                    return Ok(());
+                                }
+                                Ok(false) => {
+                                    eprintln!("{}", l.running_unreachable(pid, tty.as_deref()))
+                                }
+                                Err(e) => eprintln!("{e:#}"),
+                            }
+                            match prompt(l.resume_anyway_prompt())? {
+                                Some(a) if a.trim().eq_ignore_ascii_case("y") => {}
+                                _ => continue,
+                            }
+                        }
+                        Place::Background { job } => {
+                            eprintln!("{}", l.attaching(&resume::attach_command(&job)));
+                            let err = resume::exec_attach(&job);
+                            bail!(
+                                "{}",
+                                l.exec_failed(
+                                    &resume::claude_bin().to_string_lossy(),
+                                    &err.to_string()
+                                )
+                            );
+                        }
+                        Place::Idle => {}
+                    }
+                }
                 let plan = resume::plan(s, g.cwd.as_deref(), act == Act::Fork);
                 let cmd = plan.shell_command();
                 if act == Act::Copy {
@@ -927,6 +978,12 @@ mod tests {
         assert_eq!(act_of(&accept(Some("ctrl-t"))), Act::SwitchMode);
         assert_eq!(act_of(&accept(Some("ctrl-s"))), Act::Sort);
         assert_eq!(act_of(&accept(Some("ctrl-o"))), Act::Favorite);
+        assert_eq!(act_of(&accept(Some("ctrl-v"))), Act::NewTab);
+        assert_eq!(act_of(&accept(Some("alt-enter"))), Act::NewTab);
+        // skim knows every key name we bind.
+        for (key, _) in KEY_BINDS {
+            assert!(skim::binds::parse_key(key).is_ok(), "{key}");
+        }
         assert!(binds(false).contains(&"ctrl-s:accept(ctrl-s)".to_string()));
         assert!(!binds(true).iter().any(|b| b.starts_with("ctrl-s")));
         // Ctrl-D stays skim's "quit": it must never be bound to delete.

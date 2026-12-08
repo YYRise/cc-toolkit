@@ -1,6 +1,7 @@
 //! Access to Claude Code's local data (`~/.claude` by default).
 
 pub mod delete;
+pub mod iterm;
 pub mod jobs;
 pub mod parse;
 pub mod procs;
@@ -29,6 +30,14 @@ pub fn cleanup_period_days(config_dir: &Path) -> u64 {
         .and_then(|v| v.get("cleanupPeriodDays")?.as_u64())
         .filter(|&d| d >= 1)
         .unwrap_or(30)
+}
+
+/// True if `a` and `b` are the same existing directory (symlinks resolved).
+pub fn same_dir(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
 }
 
 pub fn home_dir() -> PathBuf {

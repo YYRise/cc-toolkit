@@ -6,6 +6,7 @@ mod ui;
 
 use anyhow::Result;
 use clap::{Arg, ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand};
+use claude::same_dir;
 use claude::session::encode_project_dir;
 use i18n::{Lang, lang};
 use std::ffi::OsString;
@@ -47,6 +48,8 @@ struct SessionsArgs {
     menu: bool,
     #[arg(short, long)]
     list: bool,
+    #[arg(long, value_name = "ID", conflicts_with_all = ["menu", "list", "all_projects"])]
+    open: Option<String>,
 }
 
 fn main() -> Result<()> {
@@ -128,7 +131,8 @@ fn localized_command(l: Lang) -> clap::Command {
                     .after_help(l.help_sessions_keys())
                     .mut_arg("all_projects", |a| a.help(l.help_all_projects()))
                     .mut_arg("menu", |a| a.help(l.help_menu()))
-                    .mut_arg("list", |a| a.help(l.help_list())),
+                    .mut_arg("list", |a| a.help(l.help_list()))
+                    .mut_arg("open", |a| a.help(l.help_open())),
             )
         })
         .mut_subcommand("tasks", |s| {
@@ -153,6 +157,10 @@ fn reset_sigpipe() {
 fn sessions(args: SessionsArgs) -> Result<()> {
     let config = claude::config_dir();
     let cwd = project_cwd(&config)?;
+    if let Some(id) = &args.open {
+        let model = ui::Model::load(config, cwd.clone(), true)?;
+        return ui::open::run(&model, id, &cwd);
+    }
     let mut model = ui::Model::load(config.clone(), cwd.clone(), args.all_projects)?;
     if model.total() == 0 && !args.all_projects {
         let dir = config.join("projects").join(encode_project_dir(&cwd));
@@ -189,13 +197,6 @@ fn project_cwd(config: &Path) -> Result<PathBuf> {
         Some(p) if has_project(&p) || !has_project(&resolved) => p,
         _ => resolved,
     })
-}
-
-fn same_dir(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(x), Ok(y)) => x == y,
-        _ => false,
-    }
 }
 
 #[cfg(test)]
