@@ -94,7 +94,9 @@ RUNNING = ["6513270e-269e-4d37-b2a7-4de452e6b438", "6b0d549b-8f2c-4d6e-a1b3-c5d7
 
 
 class Screen(pyte.Screen):
-    """Answers the terminal queries (cursor position, device attributes)."""
+    """Answers the terminal queries (cursor position, device attributes) and keeps
+    faint text, which pyte drops: skim draws its info line and the rows that cannot be
+    selected faint. It rides in the blink attribute, which nothing here uses."""
 
     def __init__(self, cols, rows, fd):
         super().__init__(cols, rows)
@@ -102,6 +104,23 @@ class Screen(pyte.Screen):
 
     def write_process_input(self, data):
         os.write(self.fd, data.encode())
+
+    def select_graphic_rendition(self, *attrs, **kwargs):
+        if not attrs:  # CSI m resets everything
+            return super().select_graphic_rendition(**kwargs)
+        out, i = [], 0
+        while i < len(attrs):
+            if attrs[i] in (38, 48) and i + 1 < len(attrs):
+                # 38;5;N and 38;2;R;G;B: the numbers after are colors, not attributes.
+                n = {5: 3, 2: 5}.get(attrs[i + 1], 2)
+                out += attrs[i:i + n]
+                i += n
+                continue
+            # Faint on (2) sets blink; normal intensity (22) ends bold and faint.
+            out += {2: [5], 22: [22, 25], 5: [], 25: []}.get(attrs[i], [attrs[i]])
+            i += 1
+        if out:
+            super().select_graphic_rendition(*out, **kwargs)
 
 
 class Term:
@@ -167,7 +186,7 @@ class Term:
     def snapshot(self):
         with self.lock:
             buf = self.screen.buffer
-            return [[(c.data, c.fg, c.bg, c.bold, c.reverse) for c in
+            return [[(c.data, c.fg, c.bg, c.bold, c.reverse, c.blink) for c in
                      (buf[y][x] for x in range(COLS))] for y in range(ROWS)]
 
 
@@ -240,7 +259,7 @@ def render(frame, fonts):
         top = PAD_Y + y * CELL_H
         x = 0
         while x < COLS:
-            ch, fg, bg, bold, rev = row[x]
+            ch, fg, bg, bold, rev, faint = row[x]
             # pyte keeps the halves of a wide char that a narrow one half overwrote; a
             # terminal blanks the rest, so draw a wide char only while it is whole.
             # (One in the last column, where skim's preview wrapping sometimes puts one,
@@ -254,6 +273,8 @@ def render(frame, fonts):
             fgc, bgc = rgb(fg, FG), rgb(bg, BG)
             if rev:
                 fgc, bgc = bgc, fgc
+            if faint:  # half way to the background, as terminals draw it
+                fgc = tuple((f + b) // 2 for f, b in zip(fgc, bgc))
             x0, x1 = PAD_X + x * CELL_W, PAD_X + (x + span) * CELL_W
             if bgc != BG:
                 d.rectangle([round(x0), round(top), round(x1) - 1, round(top + CELL_H) - 1],
