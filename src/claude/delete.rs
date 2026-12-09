@@ -52,13 +52,17 @@ pub fn session_paths(config_dir: &Path, session: &Session) -> Vec<PathBuf> {
 pub struct Report {
     pub deleted: Vec<String>,
     pub skipped_running: Vec<String>,
+    /// Sessions whose transcript is not what was listed any more: kept.
+    pub skipped_changed: Vec<String>,
     pub failed: Vec<(String, String)>,
     pub freed_bytes: u64,
 }
 
-/// Deletes the given sessions, skipping any that are running at this moment. Running
-/// sessions are looked up again for every session, right before it goes: a long list
-/// gives time to resume one of its sessions after the list was confirmed.
+/// Deletes the given sessions, skipping any that are running at this moment, and any
+/// whose transcript changed since it was listed. Both are checked for every session,
+/// right before it goes: a long list gives time to resume one of its sessions after
+/// the list was confirmed, and one may have been continued (and closed again) since
+/// the list was made.
 pub fn delete_sessions(config_dir: &Path, sessions: &[&Session]) -> Report {
     delete_sessions_with(config_dir, sessions, |id| {
         running_session_ids(config_dir).contains(id)
@@ -77,7 +81,15 @@ fn delete_sessions_with(
             report.skipped_running.push(s.id.clone());
             continue;
         }
-        match delete_one(config_dir, s) {
+        if let Err(e) = check_session(config_dir, s) {
+            report.failed.push((s.id.clone(), format!("{e:#}")));
+            continue;
+        }
+        if changed_since_listed(s) {
+            report.skipped_changed.push(s.id.clone());
+            continue;
+        }
+        match remove_session(config_dir, s) {
             Ok(freed) => {
                 report.freed_bytes += freed;
                 report.deleted.push(s.id.clone());
@@ -88,7 +100,18 @@ fn delete_sessions_with(
     report
 }
 
-fn delete_one(config_dir: &Path, session: &Session) -> Result<u64> {
+/// Whether the transcript differs from the listed one in size or modification time
+/// (written to since), or is gone.
+fn changed_since_listed(session: &Session) -> bool {
+    !fs::metadata(&session.path).is_ok_and(|meta| {
+        meta.len() == session.size
+            && meta.modified().unwrap_or(SystemTime::UNIX_EPOCH) == session.modified
+    })
+}
+
+/// Refuses an id that is not a session id, and a transcript that is not directly in a
+/// project directory.
+fn check_session(config_dir: &Path, session: &Session) -> Result<()> {
     if !is_session_id(&session.id) {
         bail!("not a session id: {}", session.id);
     }
@@ -106,6 +129,10 @@ fn delete_one(config_dir: &Path, session: &Session) -> Result<u64> {
     {
         bail!("unexpected transcript path: {}", session.path.display());
     }
+    Ok(())
+}
+
+fn remove_session(config_dir: &Path, session: &Session) -> Result<u64> {
     let mut freed = 0;
     for path in session_paths(config_dir, session) {
         freed += remove_path(&path)?;
@@ -440,13 +467,20 @@ mod tests {
 
     const ID: &str = "0123abcd-0000-4000-8000-00000000beef";
 
+    /// Session `id` of project `-p`, as the list has it: with its transcript's size and
+    /// modification time if it exists.
     fn session(config: &Path, id: &str) -> Session {
+        let path = config.join("projects/-p").join(format!("{id}.jsonl"));
+        let meta = fs::metadata(&path).ok();
         Session {
             id: id.to_string(),
-            path: config.join("projects/-p").join(format!("{id}.jsonl")),
+            modified: meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(SystemTime::UNIX_EPOCH),
+            size: meta.map_or(0, |m| m.len()),
+            path,
             project_dir: "-p".into(),
-            modified: SystemTime::UNIX_EPOCH,
-            size: 0,
             extra: 0,
             title: String::new(),
             cwd: None,
@@ -889,6 +923,45 @@ mod tests {
         assert_eq!(report.removed, 0);
         assert_eq!(report.skipped, [a]);
         assert!(c.join("file-history").join(a).exists());
+    }
+
+    /// A transcript written to after the list was made (same size or not), or gone, is
+    /// not the session that was confirmed: it is kept.
+    #[test]
+    fn a_session_changed_since_listed_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path();
+        let ids = [
+            "aaaaaaaa-0000-4000-8000-000000000001",
+            "aaaaaaaa-0000-4000-8000-000000000002",
+            "aaaaaaaa-0000-4000-8000-000000000003",
+            "aaaaaaaa-0000-4000-8000-000000000004",
+        ];
+        fs::create_dir_all(c.join("projects/-p")).unwrap();
+        for id in ids {
+            fs::write(c.join(format!("projects/-p/{id}.jsonl")), "x\n").unwrap();
+            age(&c.join(format!("projects/-p/{id}.jsonl")), OLD);
+            fs::create_dir_all(c.join("file-history").join(id)).unwrap();
+        }
+        let listed: Vec<Session> = ids.iter().map(|id| session(c, id)).collect();
+        let path = |i: usize| c.join(format!("projects/-p/{}.jsonl", ids[i]));
+        // Grown; same size but written to; gone. The last one is as listed.
+        fs::write(path(0), "x\nmore\n").unwrap();
+        fs::write(path(1), "y\n").unwrap();
+        fs::remove_file(path(2)).unwrap();
+
+        let all: Vec<&Session> = listed.iter().collect();
+        let report = delete_sessions_with(c, &all, |_| false);
+        assert_eq!(report.skipped_changed, ids[..3]);
+        assert_eq!(report.deleted, [ids[3]]);
+        assert!(report.failed.is_empty());
+        for i in 0..2 {
+            assert!(path(i).exists());
+        }
+        for id in &ids[..3] {
+            assert!(c.join("file-history").join(id).exists(), "{id}");
+        }
+        assert!(!path(3).exists());
     }
 
     #[test]

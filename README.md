@@ -200,7 +200,7 @@ To delete leftovers, select them (Tab, or Ctrl-A for every row shown) and press 
 
 Running sessions are never leftovers, nor is anything changed within the last day (a session that has just started may not have written its transcript yet). Transcripts are looked for in symlinked project directories too, and if any project directory cannot be read, nothing counts as a leftover: a transcript may still be in there. Each leftover is looked up again right before deleting and goes whole: if any of the paths it was listed with no longer matches, all of them are kept.
 
-Safety rules: a session is skipped if a live Claude Code process has it open (checked from `~/.claude/sessions/<pid>.json`, again right before deleting); only names that are session UUIDs directly under `projects/<project>/` are accepted; symlinks are removed as links and never followed.
+Safety rules: a session is skipped if a live Claude Code process has it open (checked from `~/.claude/sessions/<pid>.json`, again right before deleting), or if its transcript changed in size or modification time since it was listed; only names that are session UUIDs directly under `projects/<project>/` are accepted; symlinks are removed as links and never followed.
 
 ## Configuration
 

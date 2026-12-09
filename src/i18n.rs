@@ -673,6 +673,12 @@ impl Lang {
     pub fn confirm_unfavorite(self) -> &'static str {
         self.pick("确认取消收藏？[y/N] ", "Unmark them? [y/N] ")
     }
+    pub fn changed_since_listed(self, id: &str) -> String {
+        match self {
+            Lang::Zh => format!("跳过（列出后对话记录有变化）：{id}"),
+            Lang::En => format!("Skipped (its transcript changed since it was listed): {id}"),
+        }
+    }
     pub fn became_running(self, id: &str) -> String {
         match self {
             Lang::Zh => format!("跳过（刚刚变为运行中）：{id}"),

@@ -383,9 +383,9 @@ pub enum Outcome {
 
 /// Lists what was picked, asks for confirmation, deletes, prints a report.
 /// Running sessions are dropped up front; `delete_sessions` checks again right
-/// before deleting each one in case it was resumed meanwhile. Picked leftovers are
-/// listed in a section of their own, and only they go: each is looked up again right
-/// before it goes.
+/// before deleting each one in case it was resumed meanwhile, and keeps any whose
+/// transcript changed since it was listed. Picked leftovers are listed in a section
+/// of their own, and only they go: each is looked up again right before it goes.
 pub fn confirm_and_delete(
     model: &Model,
     picked: &[&Session],
@@ -547,6 +547,9 @@ fn confirm_and_delete_with(
         let report = delete_sessions(&model.config, &plan.sessions);
         for id in &report.skipped_running {
             println!("{}", l.became_running(&id[..8]));
+        }
+        for id in &report.skipped_changed {
+            println!("{}", l.changed_since_listed(&id[..8]));
         }
         for (id, err) in &report.failed {
             eprintln!("{}", l.delete_failed(id, err));
@@ -1121,6 +1124,33 @@ mod confirm_tests {
         assert!(!c.join(format!("projects/-w-app/{other}.jsonl")).exists());
         assert!(history.join("f").exists());
         assert!(elsewhere.join(format!("{live}.jsonl")).exists());
+    }
+
+    /// A session continued after the list was made is not the one confirmed: it stays,
+    /// and nothing counts as deleted.
+    #[test]
+    fn a_session_changed_since_listed_is_kept() {
+        let (dir, ids) = config(2);
+        let m = load(dir.path());
+        let changed = transcript(dir.path(), &ids[0]);
+        let mut text = fs::read_to_string(&changed).unwrap();
+        text += "{\"type\":\"user\",\"message\":{\"content\":\"new work\"}}\n";
+        fs::write(&changed, text).unwrap();
+        let picked: Vec<&Session> = sessions(&m)
+            .into_iter()
+            .filter(|s| s.id == ids[0])
+            .collect();
+        let out = confirm_and_delete_with(&m, &picked, &[], |_| Ok(Some("y".into())));
+        assert!(matches!(out.unwrap(), Outcome::Unchanged));
+        assert!(changed.exists());
+        // The other one, as listed, still goes.
+        let picked: Vec<&Session> = sessions(&m)
+            .into_iter()
+            .filter(|s| s.id == ids[1])
+            .collect();
+        let out = confirm_and_delete_with(&m, &picked, &[], |_| Ok(Some("y".into())));
+        assert!(matches!(out.unwrap(), Outcome::Deleted));
+        assert!(!transcript(dir.path(), &ids[1]).exists());
     }
 
     #[test]
