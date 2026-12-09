@@ -6,7 +6,9 @@
 //! the tests pass without doing anything.
 //!
 //! cck runs with a `PATH` holding only `tmux` and `ps`: from a test it can reach
-//! neither the clipboard nor a GUI terminal (`osascript`).
+//! neither the clipboard nor a GUI terminal (`osascript`). It also runs in the C
+//! locale, where tmux prints tabs and non-ASCII characters as `_` unless asked not
+//! to.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -79,7 +81,8 @@ impl Tmux {
 
     fn cmd(&self) -> Command {
         let mut c = Command::new(&self.tmux);
-        c.args(["-L", &self.name, "-f", "/dev/null"])
+        // -u: names as they are, whatever the locale.
+        c.args(["-u", "-L", &self.name, "-f", "/dev/null"])
             .env("TMUX_TMPDIR", self.tmpdir.path())
             // The server keeps the environment it starts with: no rc files of the
             // user's shell in the windows it opens.
@@ -151,6 +154,7 @@ impl Tmux {
             .env("PATH", self.bin.path())
             .env("TMUX_TMPDIR", self.tmpdir.path())
             .env("CCK_LANG", "en")
+            .env("LC_ALL", "C")
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
             .env_remove("TERM_PROGRAM")
@@ -234,18 +238,18 @@ fn switches_the_client_that_shows_the_session() {
         "new-session",
         "-d",
         "-s",
-        "work",
+        "wörk 工作",
         "-x",
         "80",
         "-y",
         "24",
         "sleep 600",
     ]);
-    t.run(&["new-window", "-t", "work:", "sleep 601"]);
-    let pid = t.format("work:0", "#{pane_pid}");
+    t.run(&["new-window", "-t", "wörk 工作:", "sleep 601"]);
+    let pid = t.format("wörk 工作:0", "#{pane_pid}");
     t.run(&["new-session", "-d", "-s", "other", "sleep 602"]);
-    t.attach("work");
-    assert_eq!(t.clients_list(), "work 1 0");
+    t.attach("wörk 工作");
+    assert_eq!(t.clients_list(), "wörk 工作 1 0");
 
     let (_d, dir) = canonical_tempdir();
     let config = config(&dir, Some(&pid));
@@ -257,11 +261,11 @@ fn switches_the_client_that_shows_the_session() {
         .unwrap();
     assert!(out.status.success(), "{}", text(&out));
     assert!(
-        String::from_utf8_lossy(&out.stdout).contains("tmux pane (session work, window 0)"),
+        String::from_utf8_lossy(&out.stdout).contains("tmux pane (session wörk 工作, window 0)"),
         "{}",
         text(&out)
     );
-    assert_eq!(t.clients_list(), "work 0 0");
+    assert_eq!(t.clients_list(), "wörk 工作 0 0");
 }
 
 #[test]

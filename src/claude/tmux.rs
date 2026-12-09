@@ -313,7 +313,9 @@ fn new_window_args(
 
 fn run(socket: &Path, args: &[impl AsRef<OsStr>]) -> Result<String> {
     let mut cmd = Command::new("tmux");
-    cmd.arg("-S").arg(socket).args(args);
+    // -u: outside tmux and without a UTF-8 locale, tmux prints every tab and
+    // non-ASCII character as `_`, which would leave nothing to read.
+    cmd.arg("-u").arg("-S").arg(socket).args(args);
     let out = output_within(cmd, ANSWER_WITHIN)?;
     if !out.status.success() {
         bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
