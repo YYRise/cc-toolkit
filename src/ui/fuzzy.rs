@@ -6,8 +6,8 @@ use super::leftovers::LeftoverItem;
 use super::open::{self, Went};
 use super::theme::{self, Seg};
 use super::{
-    Heading, Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset,
-    project_label, project_label_of, prompt, running_mark, update_favorites,
+    Heading, Marked, Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset,
+    project_label, project_label_of, prompt, running_mark, toggle_favorites,
 };
 use crate::claude::delete::PartKind;
 use crate::claude::parse::{Role, preview_messages};
@@ -598,15 +598,13 @@ pub fn run(model: &mut Model) -> Result<()> {
             if ids.is_empty() {
                 continue; // only leftovers or group headers
             }
-            if let Err(e) = update_favorites(model, |fav| {
-                fav.toggle(&ids);
-                true
-            }) {
-                eprintln!("{}", l.favorites_save_failed(&format!("{e:#}")));
-                match prompt(l.return_prompt())? {
+            match toggle_favorites(model, &ids)? {
+                Marked::Quit => return Ok(()),
+                Marked::Failed => match prompt(l.return_prompt())? {
                     Some(a) if !a.trim().eq_ignore_ascii_case("q") => {}
                     _ => return Ok(()),
-                }
+                },
+                Marked::Done | Marked::Cancelled => {}
             }
             model.reload_favorites();
             continue;

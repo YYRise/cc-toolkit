@@ -9,7 +9,9 @@ pub mod report;
 pub mod tasks;
 pub mod theme;
 
-use crate::claude::delete::{Leftover, delete_leftovers, delete_sessions, find_leftovers};
+use crate::claude::delete::{
+    Leftover, delete_leftovers, delete_sessions, find_leftovers, is_session_id,
+};
 use crate::claude::running::running_session_ids;
 use crate::claude::session::{self, Group, Scope, Session};
 use crate::claude::{cleanup_period_days, home_dir};
@@ -67,6 +69,26 @@ impl Model {
             running: HashSet::new(),
             sort: Sort::Time,
             favorites: Favorites::load(&favorites::default_path()),
+            leftovers: Vec::new(),
+            with_leftovers: false,
+        };
+        model.reload()?;
+        Ok(model)
+    }
+
+    /// As [`Model::load`], with the favorites file at `favorites`: tests never read or
+    /// write the real one.
+    #[cfg(test)]
+    pub fn load_test(config: PathBuf, cwd: PathBuf, all: bool, favorites: &Path) -> Result<Self> {
+        let mut model = Model {
+            cleanup_days: 30,
+            config,
+            cwd,
+            all,
+            groups: Vec::new(),
+            running: HashSet::new(),
+            sort: Sort::Time,
+            favorites: Favorites::load(favorites),
             leftovers: Vec::new(),
             with_leftovers: false,
         };
@@ -371,6 +393,46 @@ pub fn confirm_and_delete(
     picked: &[&Session],
     picked_leftovers: &[&LeftoverItem],
 ) -> Result<Outcome> {
+    confirm_and_delete_with(model, picked, picked_leftovers, prompt)
+}
+
+/// From this many at once (sessions and leftovers), deleting asks for the count
+/// instead of `y`.
+const TYPE_COUNT_FROM: usize = 10;
+
+/// The number to type to delete `count` things, `favorites` of them favorites; `None`
+/// when `y` will do.
+fn count_to_type(count: usize, favorites: usize) -> Option<usize> {
+    (count >= TYPE_COUNT_FROM || favorites > 0).then_some(count)
+}
+
+/// Whether `answer` says yes. Without `typed`, `y` (or `yes`) does; with it, only that
+/// number does, in ASCII or full-width digits (as Chinese input methods type them).
+/// Anything else, an empty line included, is a no.
+fn confirms(answer: &str, typed: Option<usize>) -> bool {
+    let answer = answer.trim();
+    match typed {
+        None => answer.to_lowercase().starts_with('y'),
+        Some(n) => {
+            let ascii: String = answer
+                .chars()
+                .map(|c| match c {
+                    '\u{ff10}'..='\u{ff19}' => char::from_digit(c as u32 - 0xff10, 10).unwrap_or(c),
+                    c => c,
+                })
+                .collect();
+            ascii == n.to_string()
+        }
+    }
+}
+
+/// [`confirm_and_delete`], asking with `ask`.
+fn confirm_and_delete_with(
+    model: &Model,
+    picked: &[&Session],
+    picked_leftovers: &[&LeftoverItem],
+    mut ask: impl FnMut(&str) -> Result<Option<String>>,
+) -> Result<Outcome> {
     let l = lang();
     let mut targets = Vec::new();
     for s in picked {
@@ -434,10 +496,21 @@ pub fn confirm_and_delete(
         let size: u64 = others.iter().map(Leftover::size).sum();
         println!("{}", l.will_clean_orphans(others.len(), &human_size(size)));
     }
-    let Some(answer) = prompt(l.confirm_prompt())? else {
+    let history = project_label_of(&model.config.join("history.jsonl").to_string_lossy());
+    println!("{}", l.history_kept(&history));
+    let what = l.delete_what(targets.len(), picked_leftovers.len());
+    let size = targets.iter().map(|s| s.total_size()).sum::<u64>()
+        + picked_leftovers.iter().map(|i| i.size()).sum::<u64>();
+    let size = human_size(size);
+    let typed = count_to_type(targets.len() + picked_leftovers.len(), favorite_count);
+    let question = match typed {
+        Some(n) => l.confirm_delete_typed(&what, &size, n),
+        None => l.confirm_delete(&what, &size),
+    };
+    let Some(answer) = ask(&question)? else {
         return Ok(Outcome::Quit);
     };
-    if !answer.trim().to_lowercase().starts_with('y') {
+    if !confirms(&answer, typed) {
         println!("{}", l.cancelled());
         return Ok(Outcome::Unchanged);
     }
@@ -485,6 +558,91 @@ pub fn confirm_and_delete(
     } else {
         Outcome::Unchanged
     })
+}
+
+/// From this many at once, unmarking favorites asks first.
+const UNMARK_ASK_FROM: usize = 2;
+
+/// What Ctrl-O did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Marked {
+    /// Saved, or nothing to change.
+    Done,
+    /// The user said no.
+    Cancelled,
+    /// Saving failed; the error is printed.
+    Failed,
+    /// stdin closed: stop the UI.
+    Quit,
+}
+
+/// The favorites Ctrl-O on `ids` unmarks, each once: all of them when every one is a
+/// favorite (as [`Favorites::toggle`] decides), else none.
+fn unmarked_by_toggle(fav: &Favorites, ids: &[String]) -> Vec<String> {
+    let mut ids: Vec<String> = ids.iter().filter(|id| is_session_id(id)).cloned().collect();
+    ids.sort();
+    ids.dedup();
+    if ids.iter().all(|id| fav.contains(id)) {
+        ids
+    } else {
+        Vec::new()
+    }
+}
+
+/// Ctrl-O: marks `ids` as favorites, or unmarks them when all already are. Unmarking
+/// two or more lists them and asks first, default no.
+pub fn toggle_favorites(model: &Model, ids: &[String]) -> Result<Marked> {
+    toggle_favorites_with(model, ids, prompt)
+}
+
+/// [`toggle_favorites`], asking with `ask`.
+fn toggle_favorites_with(
+    model: &Model,
+    ids: &[String],
+    mut ask: impl FnMut(&str) -> Result<Option<String>>,
+) -> Result<Marked> {
+    let l = lang();
+    // Decided on the list as shown.
+    let unmark = unmarked_by_toggle(&model.favorites, ids);
+    if unmark.len() >= UNMARK_ASK_FROM {
+        println!();
+        println!("{}", l.will_unfavorite(unmark.len()));
+        for s in model.groups.iter().flat_map(|g| &g.sessions) {
+            if unmark.contains(&s.id) {
+                println!(
+                    "  {}  {}  ★ {}",
+                    &s.id[..8],
+                    short_time(s.modified),
+                    truncate(display_title(s), 56)
+                );
+            }
+        }
+        let Some(answer) = ask(l.confirm_unfavorite())? else {
+            return Ok(Marked::Quit);
+        };
+        if !confirms(&answer, None) {
+            println!("{}", l.cancelled());
+            return Ok(Marked::Cancelled);
+        }
+    }
+    let saved = update_favorites(model, |fav| {
+        if unmark.is_empty() {
+            // Marking: if another cck marked them all meanwhile, toggling now would
+            // unmark them without asking. Leave them.
+            if !unmarked_by_toggle(fav, ids).is_empty() {
+                return false;
+            }
+            fav.toggle(ids);
+            true
+        } else {
+            fav.remove(&unmark)
+        }
+    });
+    if let Err(e) = saved {
+        eprintln!("{}", l.favorites_save_failed(&format!("{e:#}")));
+        return Ok(Marked::Failed);
+    }
+    Ok(Marked::Done)
 }
 
 /// Prints `msg` and reads one line. `None` when stdin is closed (Ctrl+D).
@@ -598,5 +756,274 @@ mod tests {
                 "000000000004"
             ]
         );
+    }
+}
+
+/// The delete and unmark confirmations, with answers given in place of stdin.
+#[cfg(test)]
+mod confirm_tests {
+    use super::leftovers::tests as fixture;
+    use super::*;
+    use std::fs;
+
+    /// `n` sessions of project `/w/app`, and a prompt history naming them.
+    fn config(n: usize) -> (tempfile::TempDir, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("projects/-w-app");
+        fs::create_dir_all(&p).unwrap();
+        let ids: Vec<String> = (1..=n)
+            .map(|i| format!("0123abcd-0000-4000-8000-{i:012x}"))
+            .collect();
+        let line = r#"{"type":"user","cwd":"/w/app","message":{"content":"hi"}}"#;
+        for id in &ids {
+            fs::write(p.join(format!("{id}.jsonl")), format!("{line}\n")).unwrap();
+        }
+        let history: String = ids
+            .iter()
+            .map(|id| {
+                let v = serde_json::json!({"display": "hi", "project": "/w/app", "sessionId": id});
+                format!("{v}\n")
+            })
+            .collect();
+        fs::write(dir.path().join("history.jsonl"), history).unwrap();
+        (dir, ids)
+    }
+
+    fn load(dir: &Path) -> Model {
+        let fav = dir.join("favorites.json");
+        Model::load_test(dir.to_path_buf(), "/w/app".into(), true, &fav).unwrap()
+    }
+
+    fn sessions(m: &Model) -> Vec<&Session> {
+        m.groups.iter().flat_map(|g| &g.sessions).collect()
+    }
+
+    fn transcript(dir: &Path, id: &str) -> PathBuf {
+        dir.join(format!("projects/-w-app/{id}.jsonl"))
+    }
+
+    fn mark(path: &Path, ids: &[String]) {
+        let mut fav = Favorites::load(path);
+        for id in ids {
+            if !fav.contains(id) {
+                fav.toggle(std::slice::from_ref(id));
+            }
+        }
+        fav.save().unwrap();
+    }
+
+    fn never(_: &str) -> Result<Option<String>> {
+        panic!("asked")
+    }
+
+    #[test]
+    fn y_or_the_count() {
+        assert!(confirms("y", None));
+        assert!(confirms(" Yes\n", None));
+        assert!(!confirms("", None));
+        assert!(!confirms("n", None));
+        assert!(!confirms("12", None));
+        assert!(confirms("12", Some(12)));
+        assert!(confirms(" 12 \n", Some(12)));
+        assert!(confirms("１２", Some(12)));
+        for no in ["y", "yes", "", "11", "012", "+12", "12 y", "1 2", "１１"] {
+            assert!(!confirms(no, Some(12)), "{no:?}");
+        }
+        assert_eq!(count_to_type(9, 0), None);
+        assert_eq!(count_to_type(10, 0), Some(10));
+        assert_eq!(count_to_type(1, 1), Some(1));
+    }
+
+    #[test]
+    fn a_few_go_with_y_after_a_question_with_count_and_size() {
+        let l = lang();
+        let (dir, ids) = config(9);
+        let m = load(dir.path());
+        let picked = sessions(&m);
+        assert_eq!(picked.len(), 9);
+        let size = human_size(picked.iter().map(|s| s.total_size()).sum());
+        let mut asked = Vec::new();
+        for no in ["", "n", "no", "9"] {
+            let out = confirm_and_delete_with(&m, &picked, &[], |q| {
+                asked.push(q.to_string());
+                Ok(Some(no.into()))
+            });
+            assert!(matches!(out.unwrap(), Outcome::Unchanged));
+        }
+        assert!(ids.iter().all(|id| transcript(dir.path(), id).exists()));
+        assert_eq!(asked[0], l.confirm_delete(&l.delete_what(9, 0), &size));
+        let out = confirm_and_delete_with(&m, &picked, &[], |_| Ok(Some("y".into())));
+        assert!(matches!(out.unwrap(), Outcome::Deleted));
+        assert!(ids.iter().all(|id| !transcript(dir.path(), id).exists()));
+    }
+
+    #[test]
+    fn ten_at_once_need_the_count_typed() {
+        let l = lang();
+        let (dir, ids) = config(10);
+        let m = load(dir.path());
+        let picked = sessions(&m);
+        let size = human_size(picked.iter().map(|s| s.total_size()).sum());
+        let mut asked = Vec::new();
+        for no in ["y", "yes", "", "9", "11", "１１"] {
+            let out = confirm_and_delete_with(&m, &picked, &[], |q| {
+                asked.push(q.to_string());
+                Ok(Some(no.into()))
+            });
+            assert!(matches!(out.unwrap(), Outcome::Unchanged), "{no:?}");
+        }
+        assert!(ids.iter().all(|id| transcript(dir.path(), id).exists()));
+        assert_eq!(
+            asked[0],
+            l.confirm_delete_typed(&l.delete_what(10, 0), &size, 10)
+        );
+        let out = confirm_and_delete_with(&m, &picked, &[], |_| Ok(Some("１０\n".into())));
+        assert!(matches!(out.unwrap(), Outcome::Deleted));
+        assert!(ids.iter().all(|id| !transcript(dir.path(), id).exists()));
+    }
+
+    #[test]
+    fn a_favorite_needs_the_count_and_is_unmarked_once_deleted() {
+        let (dir, ids) = config(2);
+        let fav = dir.path().join("favorites.json");
+        mark(&fav, &ids[..1]);
+        let m = load(dir.path());
+        let picked: Vec<&Session> = sessions(&m)
+            .into_iter()
+            .filter(|s| s.id == ids[0])
+            .collect();
+        let out = confirm_and_delete_with(&m, &picked, &[], |_| Ok(Some("y".into())));
+        assert!(matches!(out.unwrap(), Outcome::Unchanged));
+        assert!(transcript(dir.path(), &ids[0]).exists());
+        let out = confirm_and_delete_with(&m, &picked, &[], |_| Ok(Some("1".into())));
+        assert!(matches!(out.unwrap(), Outcome::Deleted));
+        assert!(!transcript(dir.path(), &ids[0]).exists());
+        assert!(transcript(dir.path(), &ids[1]).exists());
+        assert!(!Favorites::load(&fav).contains(&ids[0]));
+    }
+
+    #[test]
+    fn stdin_closed_deletes_nothing() {
+        let (dir, ids) = config(1);
+        let m = load(dir.path());
+        let out = confirm_and_delete_with(&m, &sessions(&m), &[], |_| Ok(None));
+        assert!(matches!(out.unwrap(), Outcome::Quit));
+        assert!(transcript(dir.path(), &ids[0]).exists());
+    }
+
+    /// Picked leftovers share the question; without sessions to delete, no other
+    /// leftover goes. The prompt history is never touched.
+    #[test]
+    fn picked_leftovers_go_with_the_same_answer() {
+        let l = lang();
+        let dir = fixture::config();
+        let c = dir.path();
+        let history = fs::read(c.join("history.jsonl")).unwrap();
+        let m = fixture::model(c, true);
+        let a = m.leftovers.iter().find(|i| i.id() == fixture::A).unwrap();
+        let out = confirm_and_delete_with(&m, &[], &[a], |_| Ok(Some("n".into())));
+        assert!(matches!(out.unwrap(), Outcome::Unchanged));
+        assert!(a.leftover.parts.iter().all(|p| p.path.exists()));
+
+        let mut asked = Vec::new();
+        let out = confirm_and_delete_with(&m, &[], &[a], |q| {
+            asked.push(q.to_string());
+            Ok(Some("y".into()))
+        });
+        assert!(matches!(out.unwrap(), Outcome::Deleted));
+        assert_eq!(
+            asked,
+            [l.confirm_delete(&l.delete_what(0, 1), &human_size(3000))]
+        );
+        assert!(a.leftover.parts.iter().all(|p| !p.path.exists()));
+        for other in m.leftovers.iter().filter(|i| i.id() != fixture::A) {
+            assert!(other.leftover.parts.iter().all(|p| p.path.exists()));
+        }
+        assert!(sessions(&m)[0].path.exists());
+        assert_eq!(fs::read(c.join("history.jsonl")).unwrap(), history);
+    }
+
+    /// As before: deleting sessions also cleans every leftover, with the same answer.
+    #[test]
+    fn deleting_a_session_cleans_the_leftovers_too() {
+        let dir = fixture::config();
+        let c = dir.path();
+        let history = fs::read(c.join("history.jsonl")).unwrap();
+        let m = fixture::model(c, false);
+        assert_eq!(m.leftovers.len(), 1, "only one in this project");
+        let out = confirm_and_delete_with(&m, &sessions(&m), &[], |_| Ok(Some("y".into())));
+        assert!(matches!(out.unwrap(), Outcome::Deleted));
+        assert!(!sessions(&m)[0].path.exists());
+        assert!(crate::claude::delete::find_leftovers(c).is_empty());
+        assert_eq!(fs::read(c.join("history.jsonl")).unwrap(), history);
+    }
+
+    #[test]
+    fn unmarking_two_favorites_asks_first_default_no() {
+        let l = lang();
+        let (dir, ids) = config(3);
+        let fav = dir.path().join("favorites.json");
+        mark(&fav, &ids[..2]);
+        let m = load(dir.path());
+        let two = &ids[..2];
+        for no in ["", "n", "2"] {
+            let out = toggle_favorites_with(&m, two, |q| {
+                assert_eq!(q, l.confirm_unfavorite());
+                Ok(Some(no.into()))
+            });
+            assert_eq!(out.unwrap(), Marked::Cancelled);
+        }
+        let saved = Favorites::load(&fav);
+        assert!(two.iter().all(|id| saved.contains(id)));
+        assert_eq!(
+            toggle_favorites_with(&m, two, |_| Ok(None)).unwrap(),
+            Marked::Quit
+        );
+        let out = toggle_favorites_with(&m, two, |_| Ok(Some("y".into())));
+        assert_eq!(out.unwrap(), Marked::Done);
+        let saved = Favorites::load(&fav);
+        assert!(two.iter().all(|id| !saved.contains(id)));
+    }
+
+    #[test]
+    fn marking_or_unmarking_one_does_not_ask() {
+        let (dir, ids) = config(3);
+        let fav = dir.path().join("favorites.json");
+        mark(&fav, &ids[..1]);
+        let m = load(dir.path());
+        // The same session picked twice (in the favorites block and in its project)
+        // is one.
+        let twice = [ids[0].clone(), ids[0].clone()];
+        assert_eq!(
+            toggle_favorites_with(&m, &twice, never).unwrap(),
+            Marked::Done
+        );
+        assert!(!Favorites::load(&fav).contains(&ids[0]));
+
+        mark(&fav, &ids[..1]);
+        let m = load(dir.path());
+        assert_eq!(
+            toggle_favorites_with(&m, &ids[..2], never).unwrap(),
+            Marked::Done
+        );
+        let saved = Favorites::load(&fav);
+        assert!(saved.contains(&ids[0]) && saved.contains(&ids[1]));
+    }
+
+    /// Ctrl-O decides on the list as shown. If another cck marked the rest meanwhile,
+    /// toggling the file as it is now would unmark them all without asking.
+    #[test]
+    fn never_unmarks_unasked_when_the_file_changed_meanwhile() {
+        let (dir, ids) = config(2);
+        let fav = dir.path().join("favorites.json");
+        mark(&fav, &ids[..1]);
+        let m = load(dir.path());
+        mark(&fav, &ids[1..]);
+        assert_eq!(
+            toggle_favorites_with(&m, &ids, never).unwrap(),
+            Marked::Done
+        );
+        let saved = Favorites::load(&fav);
+        assert!(saved.contains(&ids[0]) && saved.contains(&ids[1]));
     }
 }

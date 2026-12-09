@@ -447,12 +447,6 @@ impl Lang {
     pub fn preview_project(self) -> &'static str {
         self.pick("项目", "Project")
     }
-    pub fn confirm_prompt(self) -> &'static str {
-        self.pick(
-            "确认删除？删除后无法恢复 [y/N] ",
-            "Delete? This cannot be undone [y/N] ",
-        )
-    }
     pub fn cancelled(self) -> &'static str {
         self.pick("已取消", "Cancelled")
     }
@@ -627,6 +621,59 @@ impl Lang {
             Lang::Zh => format!("跳过（已不再是残留）：{id}"),
             Lang::En => format!("Skipped (no longer a leftover): {id}"),
         }
+    }
+    /// What a delete confirmation is about: "3 sessions and 2 leftovers".
+    pub fn delete_what(self, sessions: usize, leftovers: usize) -> String {
+        match self {
+            Lang::Zh => match (sessions, leftovers) {
+                (n, 0) => format!("{n} 个会话"),
+                (0, m) => format!("{m} 个残留"),
+                (n, m) => format!("{n} 个会话和 {m} 个残留"),
+            },
+            Lang::En => {
+                let s = format!("{sessions} session{}", plural(sessions));
+                let o = format!("{leftovers} leftover{}", plural(leftovers));
+                match (sessions, leftovers) {
+                    (_, 0) => s,
+                    (0, _) => o,
+                    _ => format!("{s} and {o}"),
+                }
+            }
+        }
+    }
+    /// The delete confirmation: `y` deletes.
+    pub fn confirm_delete(self, what: &str, size: &str) -> String {
+        match self {
+            Lang::Zh => format!("删除 {what}（共 {size}）？无法恢复 [y/N] "),
+            Lang::En => format!("Delete {what} ({size} in all)? This cannot be undone [y/N] "),
+        }
+    }
+    /// The confirmation of many at once, or of favorites: only the count deletes.
+    pub fn confirm_delete_typed(self, what: &str, size: &str, count: usize) -> String {
+        match self {
+            Lang::Zh => {
+                format!("删除 {what}（共 {size}）？无法恢复。输入数量 {count} 确认，直接回车取消：")
+            }
+            Lang::En => format!(
+                "Delete {what} ({size} in all)? This cannot be undone. Type {count} to confirm, or press Enter to cancel: "
+            ),
+        }
+    }
+    /// The last line of the delete list.
+    pub fn history_kept(self, path: &str) -> String {
+        match self {
+            Lang::Zh => format!("输入历史（{path}）里的记录不会删除"),
+            Lang::En => format!("What was typed stays in the prompt history ({path})"),
+        }
+    }
+    pub fn will_unfavorite(self, n: usize) -> String {
+        match self {
+            Lang::Zh => format!("将取消 {n} 个会话的收藏："),
+            Lang::En => format!("About to unmark {n} favorite{}:", plural(n)),
+        }
+    }
+    pub fn confirm_unfavorite(self) -> &'static str {
+        self.pick("确认取消收藏？[y/N] ", "Unmark them? [y/N] ")
     }
     pub fn became_running(self, id: &str) -> String {
         match self {
@@ -908,6 +955,7 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-Y  复制恢复命令
   Ctrl-T  切换搜标题 / 搜对话内容
   Ctrl-S  切换按时间 / 按大小排序（大小 = 删除后能释放的空间）
+          按大小排序时也列出残留（对话记录已不存在、只剩其他数据的会话）
   Ctrl-O  收藏 / 取消收藏；收藏的会话排在最上面。Claude Code 仍会按
           cleanupPeriodDays（默认 30 天）自动清理不活跃的会话，收藏也不例外
   Tab     多选
@@ -916,6 +964,7 @@ Keys of each screen: cck s --help, cck t --help",
           （词前加 ' 表示精确匹配）
   Ctrl-X  删除选中的会话，先列出清单并询问 [y/N]；运行中的会话不会被删；
           记录已不存在的残留也会列出并一起清理
+          一次删 10 项及以上，或其中有收藏时，要输入数量确认，只按 y 不会删除
   Esc     退出",
             "Keys (fuzzy finder):
   Enter   resume the highlighted session (in its own directory); if it is running,
@@ -926,6 +975,7 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-Y  copy the resume command
   Ctrl-T  switch between searching titles and message text
   Ctrl-S  switch between sorting by time and by size (size = what deleting frees)
+          (the list by size also shows leftovers: sessions with no transcript left)
   Ctrl-O  mark / unmark as favorite; favorites are listed first. Claude Code still
           deletes idle sessions after cleanupPeriodDays (default 30), favorites too
   Tab     select several
@@ -935,6 +985,7 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-X  delete the selected sessions after listing them and asking [y/N];
           running sessions are never deleted; leftovers of sessions whose
           transcript is gone are listed and cleaned too
+          deleting 10 or more at once, or any favorite, asks for the count, not y
   Esc     quit",
         )
     }

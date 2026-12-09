@@ -144,7 +144,6 @@ pub(super) mod tests {
     use super::*;
     use crate::ui::Sort;
     use std::fs;
-    use std::path::PathBuf;
     use std::time::Duration;
 
     pub const A: &str = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -197,7 +196,8 @@ pub(super) mod tests {
     }
 
     pub fn model(config: &Path, all: bool) -> Model {
-        let mut m = Model::load(config.to_path_buf(), PathBuf::from("/w/app"), all).unwrap();
+        let fav = config.join("favorites.json");
+        let mut m = Model::load_test(config.to_path_buf(), "/w/app".into(), all, &fav).unwrap();
         m.load_leftovers();
         m
     }
@@ -240,7 +240,8 @@ pub(super) mod tests {
         let ids: Vec<&str> = m.leftovers.iter().map(LeftoverItem::id).collect();
         assert_eq!(ids, [A]);
         // A project known only to the history counts too.
-        let m = Model::load(dir.path().to_path_buf(), PathBuf::from("/w/other"), false);
+        let fav = dir.path().join("favorites.json");
+        let m = Model::load_test(dir.path().to_path_buf(), "/w/other".into(), false, &fav);
         let mut m = m.unwrap();
         m.load_leftovers();
         let ids: Vec<&str> = m.leftovers.iter().map(LeftoverItem::id).collect();
@@ -250,7 +251,9 @@ pub(super) mod tests {
     #[test]
     fn leftovers_are_found_again_on_reload_only_once_asked_for() {
         let dir = config();
-        let mut m = Model::load(dir.path().to_path_buf(), PathBuf::from("/w/app"), true).unwrap();
+        let fav = dir.path().join("favorites.json");
+        let m = Model::load_test(dir.path().to_path_buf(), "/w/app".into(), true, &fav);
+        let mut m = m.unwrap();
         assert!(m.leftovers.is_empty());
         m.reload().unwrap();
         assert!(m.leftovers.is_empty());
