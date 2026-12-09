@@ -720,13 +720,7 @@ impl SkimItem for ContentRow {
     fn display(&self, ctx: DisplayContext) -> Line<'_> {
         let first = first_match(&ctx.matches, &self.text);
         let width = ctx.container_width;
-        // Highlight on the full text (see SessionRow::display), then show a window
-        // starting a little before the first match.
         let skip = first.saturating_sub(LEAD);
-        let body = take_chars(
-            skip_chars(ctx.to_line(Cow::Borrowed(&self.text)), skip),
-            width,
-        );
         let style = |seg| {
             if self.color {
                 theme::seg_style(seg)
@@ -749,6 +743,23 @@ impl SkimItem for ContentRow {
         if skip > 0 {
             line.spans.push(Span::raw("…"));
         }
+        // Highlight on the full text (see SessionRow::display), then show the window
+        // that fits after the columns above, from a little before the first match.
+        let room = width.saturating_sub(line.spans.iter().map(|s| str_width(&s.content)).sum());
+        let mut used = 0;
+        let fits = self
+            .text
+            .chars()
+            .skip(skip)
+            .take_while(|&c| {
+                used += char_width(c);
+                used <= room
+            })
+            .count();
+        let body = take_chars(
+            skip_chars(ctx.to_line(Cow::Borrowed(&self.text)), skip),
+            fits,
+        );
         line.spans.extend(body.spans);
         line
     }
@@ -1371,6 +1382,49 @@ mod tests {
         let cut = shorten_chars(line, (0, 9), 16, 20, ell());
         assert_eq!(text(&cut), "表格改成…  ● 运行中");
         assert!(cut.width() <= 20);
+    }
+
+    #[test]
+    fn message_text_fits_the_list_by_columns() {
+        let text = format!(
+            "{}幂等键 idempotency key{}",
+            "前".repeat(30),
+            "后".repeat(40)
+        );
+        let row = ContentRow {
+            id: "0123abcd-0000-4000-8000-000000000001".into(),
+            text: text.clone(),
+            role: Role::User,
+            time: "12-07 11:27".into(),
+            modified: SystemTime::UNIX_EPOCH,
+            size: 1,
+            project: "p".into(),
+            title: "t".into(),
+            color: false,
+        };
+        let at = text.chars().position(|c| c == '幂').unwrap();
+        for width in [50, 68, 90] {
+            let ctx = DisplayContext {
+                score: 0,
+                matches: Matches::CharRange(at, at + 3),
+                container_width: width,
+                base_style: Style::default(),
+                matched_style: Style::default(),
+            };
+            let line: String = row
+                .display(ctx)
+                .spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect();
+            // Two-column chars used to be taken one per column: skim had to cut the row.
+            assert!(skim_width(&line) <= width, "{width}: {line:?}");
+            assert!(skim_width(&line) >= width - 1, "{width}: {line:?}");
+            // Twelve chars before the match, then the match, where there is room.
+            if width >= 68 {
+                assert!(line.contains("…前前前前前前前前前前前前幂等键"), "{line:?}");
+            }
+        }
     }
 
     #[test]
