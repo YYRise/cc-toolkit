@@ -1,0 +1,70 @@
+name: Publish
+
+# Runs when a release is published on the Releases page (release.yml leaves it
+# as a draft): uploads the crate to crates.io with the CARGO_REGISTRY_TOKEN
+# secret of the "release" environment. See docs/RELEASING.md.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Builds the crate the way crates.io will get it. The build scripts and proc
+  # macros of the dependencies run here, on a runner that never sees the token.
+  package:
+    if: >-
+      github.repository == 'YYRise/cc-toolkit' &&
+      startsWith(github.event.release.tag_name, 'v') &&
+      !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tag against Cargo.toml and main
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: scripts/check-release.sh "$TAG"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - name: Package and build the crate
+        run: cargo package --locked
+
+  # Uploads without building (--no-verify), so no dependency code runs on the
+  # runner that holds the token. A separate job, not just a separate step:
+  # steps of one job share a machine, and a process started by an earlier step
+  # could read the environment of a later one.
+  crates-io:
+    needs: package
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tag against Cargo.toml and main
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: scripts/check-release.sh "$TAG"
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - name: Publish to crates.io
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "::error::the release environment has no CARGO_REGISTRY_TOKEN secret"
+            exit 1
+          fi
+          cargo publish --locked --no-verify
