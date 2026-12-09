@@ -447,9 +447,6 @@ impl Lang {
     pub fn preview_project(self) -> &'static str {
         self.pick("项目", "Project")
     }
-    pub fn preview_group_row(self) -> &'static str {
-        self.pick("（项目分组标题）", "(project group header)")
-    }
     pub fn confirm_prompt(self) -> &'static str {
         self.pick(
             "确认删除？删除后无法恢复 [y/N] ",

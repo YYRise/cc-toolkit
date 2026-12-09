@@ -54,10 +54,6 @@ impl SkimItem for HeaderRow {
         }
     }
 
-    fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
-        ItemPreview::Text(lang().preview_group_row().to_string())
-    }
-
     fn disabled(&self) -> bool {
         true
     }
