@@ -10,14 +10,14 @@ Needs macOS (for Menlo and PingFang), ffmpeg, and pyte and Pillow:
         /tmp/cck-demo-en docs/images/demo-en.gif
 
 and the same for zh. Two `sleep` processes stand in for running Claude Code sessions,
-registered the way Claude Code does it. The screens are saved with the frames, so after a
-change to the drawing `record.py render FRAMES_DIR OUT.gif` draws them again.
+registered the way Claude Code does it. The screens are saved with the frames (as JSON, so
+reading them back runs no code), so after a change to the drawing
+`record.py render FRAMES_DIR OUT.gif` draws them again.
 """
 import fcntl
 import glob
 import json
 import os
-import pickle
 import struct
 import subprocess
 import sys
@@ -310,9 +310,14 @@ def main():
                 pass
 
     tmp = tempfile.mkdtemp(prefix="cck-demo-frames-")
-    with open(os.path.join(tmp, "frames.pickle"), "wb") as f:
-        pickle.dump(frames, f)
+    with open(os.path.join(tmp, "frames.json"), "w") as f:
+        json.dump(frames, f)
     make_gif(frames, tmp, out)
+
+
+def concat_quote(path):
+    """A path quoted for ffmpeg's concat list, which ends a quote at any '."""
+    return "'" + path.replace("'", "'\\''") + "'"
 
 
 def make_gif(frames, tmp, out):
@@ -321,8 +326,9 @@ def make_gif(frames, tmp, out):
     for i, (frame, hold) in enumerate(frames):
         name = os.path.join(tmp, f"f{i:03}.png")
         render(frame, fonts).save(name)
-        lines += [f"file '{name}'", f"duration {hold}"]
-    lines.append(f"file '{name}'")  # the concat demuxer drops the last duration otherwise
+        lines += [f"file {concat_quote(name)}", f"duration {hold}"]
+    # The concat demuxer drops the last duration otherwise.
+    lines.append(f"file {concat_quote(name)}")
     listing = os.path.join(tmp, "list.txt")
     with open(listing, "w") as f:
         f.write("\n".join(lines) + "\n")
@@ -335,7 +341,7 @@ def make_gif(frames, tmp, out):
 
 if __name__ == "__main__":
     if sys.argv[1] == "render":  # record.py render FRAMES_DIR OUT.gif
-        with open(os.path.join(sys.argv[2], "frames.pickle"), "rb") as f:
-            make_gif(pickle.load(f), sys.argv[2], sys.argv[3])
+        with open(os.path.join(sys.argv[2], "frames.json")) as f:
+            make_gif(json.load(f), sys.argv[2], sys.argv[3])
     else:
         main()
