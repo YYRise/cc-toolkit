@@ -44,6 +44,14 @@ tar -xzf cck-*.tar.gz
 mv cck-*/cck ~/.local/bin/  # or /usr/local/bin
 ```
 
+**Shell completion** (optional): run the line for your shell, then open a new terminal. zsh needs `compinit` in `.zshrc` (frameworks such as oh-my-zsh run it); elvish and PowerShell: see `cck completions --help`.
+
+```sh
+echo 'eval "$(cck completions zsh)"' >> ~/.zshrc     # zsh
+echo 'eval "$(cck completions bash)"' >> ~/.bashrc   # bash
+echo 'cck completions fish | source' > ~/.config/fish/completions/cck.fish  # fish
+```
+
 ## Usage
 
 ```sh

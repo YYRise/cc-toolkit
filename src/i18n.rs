@@ -865,6 +865,39 @@ Keys of each screen: cck s --help, cck t --help",
   Esc     quit",
         )
     }
+    pub fn help_completions(self) -> &'static str {
+        self.pick("打印 shell 补全脚本", "Print a shell completion script")
+    }
+    pub fn help_shell(self) -> &'static str {
+        self.pick(
+            "为哪种 shell 生成：bash、zsh、fish、elvish 或 powershell",
+            "The shell to generate it for: bash, zsh, fish, elvish or powershell",
+        )
+    }
+    /// How to load the script, after the arguments in `cck completions --help`. Each
+    /// line runs `cck` when the shell starts, so upgrades bring new commands along.
+    pub fn help_completions_install(self) -> &'static str {
+        self.pick(
+            "启用补全（运行所用 shell 的那一行，新开的终端里生效）:
+  zsh   echo 'eval \"$(cck completions zsh)\"' >> ~/.zshrc
+  bash  echo 'eval \"$(cck completions bash)\"' >> ~/.bashrc
+  fish  echo 'cck completions fish | source' > ~/.config/fish/completions/cck.fish
+
+zsh 需要 .zshrc 里已调用 compinit（oh-my-zsh 等框架会调用）。
+说明文字使用界面语言；要换语言就加 --lang，例如 cck --lang en completions zsh。",
+            "Turn completion on (run the line for your shell; new terminals pick it up):
+  zsh   echo 'eval \"$(cck completions zsh)\"' >> ~/.zshrc
+  bash  echo 'eval \"$(cck completions bash)\"' >> ~/.bashrc
+  fish  echo 'cck completions fish | source' > ~/.config/fish/completions/cck.fish
+
+zsh needs compinit in .zshrc (frameworks such as oh-my-zsh run it).
+Descriptions are in the UI language; for another one add --lang,
+e.g. cck --lang zh completions zsh.",
+        )
+    }
+    pub fn help_arguments(self) -> &'static str {
+        self.pick("参数", "Arguments")
+    }
     pub fn help_all_projects(self) -> &'static str {
         self.pick(
             "列出所有项目的会话，按项目分组",

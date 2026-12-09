@@ -155,6 +155,63 @@ fn help_follows_language() {
     assert!(help("en").contains("numbered menu"));
 }
 
+/// Output of `cck --lang <lang> completions <shell>`.
+fn completions(lang: &str, shell: &str) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_cck"))
+        .args(["--lang", lang, "completions", shell])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{shell}: {err}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn completions_for_every_shell() {
+    for shell in ["bash", "zsh", "fish", "elvish", "powershell"] {
+        let script = completions("en", shell);
+        let words: Vec<&str> = script
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+            .map(|w| w.trim_start_matches('-'))
+            .collect();
+        for name in ["sessions", "tasks", "completions", "all-projects", "lang"] {
+            assert!(words.contains(&name), "{shell}: no {name}");
+        }
+        // The command for Claude Code hooks is hidden.
+        assert!(!words.contains(&"hook"), "{shell}: offers hook");
+    }
+}
+
+#[test]
+fn completions_follow_language() {
+    assert!(completions("zh", "fish").contains("浏览、搜索、恢复和删除本地会话"));
+    assert!(completions("en", "fish").contains("Browse, search, resume and delete"));
+}
+
+/// Descriptions are escaped: the scripts parse in both languages. Skips a shell
+/// that is not installed.
+#[test]
+fn completion_scripts_parse() {
+    let dir = tempfile::tempdir().unwrap();
+    for (shell, check) in [("bash", "-n"), ("zsh", "-n"), ("fish", "--no-execute")] {
+        for lang in ["zh", "en"] {
+            let path = dir.path().join(format!("cck.{lang}.{shell}"));
+            fs::write(&path, completions(lang, shell)).unwrap();
+            match Command::new(shell).arg(check).arg(&path).output() {
+                Ok(out) => {
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    assert!(out.status.success(), "{shell} {lang}: {err}");
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    eprintln!("{shell} is not installed: skipped");
+                    break;
+                }
+                Err(e) => panic!("{shell}: {e}"),
+            }
+        }
+    }
+}
+
 #[test]
 fn options_without_a_command_show_the_help() {
     for (args, expect) in [

@@ -44,6 +44,14 @@ tar -xzf cck-*.tar.gz
 mv cck-*/cck ~/.local/bin/  # 或 /usr/local/bin
 ```
 
+**Shell 补全**（可选）：运行所用 shell 的那一行，新开的终端里生效。zsh 需要 `.zshrc` 里已调用 `compinit`（oh-my-zsh 等框架会调用）；elvish 和 PowerShell 见 `cck completions --help`。
+
+```sh
+echo 'eval "$(cck completions zsh)"' >> ~/.zshrc     # zsh
+echo 'eval "$(cck completions bash)"' >> ~/.bashrc   # bash
+echo 'cck completions fish | source' > ~/.config/fish/completions/cck.fish  # fish
+```
+
 ## 用法
 
 ```sh

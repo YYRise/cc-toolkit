@@ -17,24 +17,52 @@ use std::path::{Path, PathBuf};
 #[derive(Parser)]
 #[command(name = "cck", version, disable_version_flag = true)]
 struct Cli {
+    #[command(flatten)]
+    globals: Globals,
+    #[command(subcommand)]
+    command: Command,
+}
+
+/// The command line without hidden commands, which is what `cck completions`
+/// describes: clap_complete would offer hidden subcommands too.
+#[derive(Parser)]
+#[command(name = "cck", version, disable_version_flag = true)]
+struct PublicCli {
+    #[command(flatten)]
+    globals: Globals,
+    #[command(subcommand)]
+    command: PublicCommand,
+}
+
+#[derive(clap::Args)]
+struct Globals {
     #[arg(short = 'v', long, short_alias = 'V', action = ArgAction::Version)]
     version: (),
     /// Parsed again here only for validation; the value is read early by `lang_flag`.
     #[arg(long, global = true, value_name = "LANG", value_parser = ["zh", "en"], hide_possible_values = true)]
     lang: Option<String>,
-    #[command(subcommand)]
-    command: Command,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    #[command(alias = "s")]
-    Sessions(SessionsArgs),
-    #[command(alias = "t")]
-    Tasks(TasksArgs),
+    #[command(flatten)]
+    Public(PublicCommand),
     /// Run by Claude Code hooks (see the plugin in the repository).
     #[command(hide = true)]
     Hook(HookArgs),
+}
+
+/// The aliases `s` and `t` are added by `localize`.
+#[derive(Subcommand)]
+enum PublicCommand {
+    Sessions(SessionsArgs),
+    Tasks(TasksArgs),
+    Completions(CompletionsArgs),
+}
+
+#[derive(clap::Args)]
+struct CompletionsArgs {
+    shell: clap_complete::Shell,
 }
 
 #[derive(clap::Args)]
@@ -87,7 +115,13 @@ fn main() -> Result<()> {
     };
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     match cli.command {
-        Command::Sessions(args) => sessions(args),
+        Command::Public(PublicCommand::Sessions(args)) => sessions(args),
+        Command::Public(PublicCommand::Completions(args)) => {
+            // Localized: descriptions in the script follow the UI language.
+            let mut public = public_command(l);
+            clap_complete::generate(args.shell, &mut public, "cck", &mut std::io::stdout());
+            Ok(())
+        }
         Command::Hook(_) => {
             // Never fail: a hook must not get in the way of starting a session.
             if let Ok(model) = ui::Model::load(claude::config_dir(), PathBuf::from("/"), true) {
@@ -95,7 +129,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
-        Command::Tasks(args) => {
+        Command::Public(PublicCommand::Tasks(args)) => {
             let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
             ui::tasks::run(claude::config_dir(), args.list || !interactive)
         }
@@ -125,6 +159,25 @@ fn lang_flag(args: impl IntoIterator<Item = OsString>) -> Option<Lang> {
 
 /// The clap command with help text, headings and the help flag in language `l`.
 fn localized_command(l: Lang) -> clap::Command {
+    localize(Cli::command(), l, false)
+}
+
+/// `localized_command` without the hidden commands, for `cck completions`.
+fn public_command(l: Lang) -> clap::Command {
+    localize(PublicCli::command(), l, true)
+}
+
+/// Puts the help text in language `l` on `root` (`Cli` or `PublicCli`). Aliases are
+/// hidden, as `--help` names them in the user's language, unless `visible_aliases`:
+/// clap_complete leaves hidden aliases out of its scripts.
+fn localize(root: clap::Command, l: Lang, visible_aliases: bool) -> clap::Command {
+    let alias = |c: clap::Command, a: &'static str| {
+        if visible_aliases {
+            c.visible_alias(a)
+        } else {
+            c.alias(a)
+        }
+    };
     let common = |c: clap::Command| {
         c.help_template(l.help_template())
             .subcommand_help_heading(l.help_commands())
@@ -139,7 +192,7 @@ fn localized_command(l: Lang) -> clap::Command {
             )
             .mut_args(|a| a.help_heading(l.help_options()))
     };
-    let root = Cli::command()
+    let root = root
         .about(l.help_about())
         .after_help(l.help_root_after())
         .disable_help_subcommand(true)
@@ -147,7 +200,8 @@ fn localized_command(l: Lang) -> clap::Command {
         .mut_arg("lang", |a| a.help(l.help_lang()).display_order(90))
         .mut_subcommand("sessions", |s| {
             common(
-                s.about(l.help_sessions())
+                alias(s, "s")
+                    .about(l.help_sessions())
                     .after_help(l.help_sessions_keys())
                     .mut_arg("all_projects", |a| a.help(l.help_all_projects()))
                     .mut_arg("menu", |a| a.help(l.help_menu()))
@@ -159,10 +213,24 @@ fn localized_command(l: Lang) -> clap::Command {
         })
         .mut_subcommand("tasks", |s| {
             common(
-                s.about(l.help_tasks())
+                alias(s, "t")
+                    .about(l.help_tasks())
                     .after_help(l.help_tasks_keys())
                     .mut_arg("list", |a| a.help(l.help_list())),
             )
+        })
+        .mut_subcommand("completions", |s| {
+            // After `common`, which files every argument under "Options". The help text
+            // names the shells, so hide clap's untranslated "[possible values: ...]".
+            common(
+                s.about(l.help_completions())
+                    .after_help(l.help_completions_install()),
+            )
+            .mut_arg("shell", |a| {
+                a.help(l.help_shell())
+                    .help_heading(l.help_arguments())
+                    .hide_possible_values(true)
+            })
         });
     common(root)
 }
@@ -251,7 +319,35 @@ mod tests {
 
     #[test]
     fn commands_are_valid() {
-        localized_command(Lang::Zh).debug_assert();
-        localized_command(Lang::En).debug_assert();
+        for l in [Lang::Zh, Lang::En] {
+            localized_command(l).debug_assert();
+            public_command(l).debug_assert();
+        }
+    }
+
+    /// `cck completions` must offer every command a user can type, and only those.
+    #[test]
+    fn public_command_is_the_cli_without_hidden_commands() {
+        // Visible commands with all their aliases, by name.
+        let visible = |c: &clap::Command| {
+            let mut v: Vec<(String, Vec<String>)> = c
+                .get_subcommands()
+                .filter(|s| !s.is_hide_set())
+                .map(|s| {
+                    let aliases = s.get_all_aliases().map(String::from).collect();
+                    (s.get_name().to_string(), aliases)
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let public = public_command(Lang::En);
+        assert!(public.get_subcommands().all(|s| !s.is_hide_set()));
+        assert_eq!(visible(&public), visible(&localized_command(Lang::En)));
+        // clap_complete leaves hidden aliases out.
+        for s in public.get_subcommands() {
+            let hidden = s.get_all_aliases().count() - s.get_visible_aliases().count();
+            assert_eq!(hidden, 0, "{}", s.get_name());
+        }
     }
 }

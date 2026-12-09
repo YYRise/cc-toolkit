@@ -16,6 +16,7 @@ exclude = ["docs/", ".github/", ".claude-plugin/", "plugin/", "scripts/"]
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 libc = "0.2"
 ratatui = { version = "0.30", default-features = false }
 rayon = "1"
