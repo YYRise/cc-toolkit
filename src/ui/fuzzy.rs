@@ -34,9 +34,9 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 /// Ctrl-A skip it, so skim's selection count is a count of sessions. skim draws such
 /// rows dimmed and, with the cursor on one, leaves the preview pane as it was. When
 /// the list starts with one, the cursor starts on the row below: see `LOAD_PAST_HEADER`.
+/// It matches no query: once something is typed the list is sessions only, and the
+/// cursor is always on one.
 struct HeaderRow {
-    /// Searched text: project label and session count.
-    text: String,
     label: String,
     count: String,
     /// False when `NO_COLOR` is set.
@@ -45,7 +45,14 @@ struct HeaderRow {
 
 impl SkimItem for HeaderRow {
     fn text(&self) -> Cow<'_, str> {
-        Cow::Borrowed(&self.text)
+        Cow::Borrowed(&self.label)
+    }
+
+    /// No part of the text is searched, so skim's engines match no query, an inverse
+    /// one (`!word`) included. With nothing typed skim matches every row without
+    /// asking, and the header is shown.
+    fn get_matching_ranges(&self) -> Option<&[(usize, usize)]> {
+        Some(&[])
     }
 
     fn display(&self, _ctx: DisplayContext) -> Line<'_> {
@@ -399,11 +406,13 @@ fn binds(content: bool, header_first: bool) -> Vec<String> {
         .collect()
 }
 
-fn starts_with_header(items: &[Arc<dyn SkimItem>]) -> bool {
+fn is_header(row: &Arc<dyn SkimItem>) -> bool {
     // Through the `dyn SkimItem`: `as_any` on the `Arc` would give the `Arc` itself.
-    items
-        .first()
-        .is_some_and(|item| (**item).as_any().is::<HeaderRow>())
+    (**row).as_any().is::<HeaderRow>()
+}
+
+fn starts_with_header(items: &[Arc<dyn SkimItem>]) -> bool {
+    items.first().is_some_and(is_header)
 }
 
 fn act_of(event: &Event) -> Act {
@@ -1032,7 +1041,6 @@ fn grouped_rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
             };
             let count = l.session_count(sessions.len());
             rows.push(Arc::new(HeaderRow {
-                text: format!("{label}  {count}"),
                 label,
                 count,
                 color,
@@ -1748,13 +1756,55 @@ mod tests {
     #[test]
     fn project_headers_cannot_be_selected() {
         let header = HeaderRow {
-            text: "~/code/shop-api  3 sessions".into(),
             label: "~/code/shop-api".into(),
             count: "3 sessions".into(),
             color: true,
         };
         // skim's Tab, toggle-all and select-all skip disabled rows.
         assert!(header.disabled());
+    }
+
+    #[test]
+    fn typing_hides_project_headers() {
+        let mut m = model(
+            vec![
+                session(1, "shop-api", 10, "Idempotent order API"),
+                session(2, "shop-api-v2", 20, "Debug Redis lock timeouts"),
+                session(3, "web-console", 30, "Dark theme colors"),
+            ],
+            Sort::Time,
+        );
+        m.favorites.toggle(&[session(3, "", 0, "").id]);
+        let items = rows(&m, false);
+        // Favorites, shop-api and shop-api-v2: web-console's only session is a favorite.
+        assert_eq!(items.iter().filter(|row| is_header(row)).count(), 3);
+        // The engines skim builds for the title list.
+        let options = SkimOptionsBuilder::default().build().unwrap();
+        let engines = skim::matcher::Matcher::create_engine_factory(&options);
+        let found = |query: &str| -> Vec<&Arc<dyn SkimItem>> {
+            let engine = engines.create_engine(query);
+            items
+                .iter()
+                .filter(|row| engine.match_item(row.as_ref()).is_some())
+                .collect()
+        };
+        // Nothing typed: every row, headers too.
+        assert_eq!(found("").len(), items.len());
+        // A project's name, exactly or not, the favorites word, a word that must not
+        // appear: sessions only.
+        for (query, sessions) in [
+            ("shop", 2),
+            ("'shop-api", 2),
+            ("'shop-api-v2", 1),
+            (lang().favorite_word(), 1),
+            ("!dark", 2),
+        ] {
+            let found = found(query);
+            assert!(!found.iter().any(|row| is_header(row)), "{query}");
+            assert_eq!(found.len(), sessions, "{query}");
+        }
+        // Words only a header had, such as its count, now find nothing.
+        assert!(found(&lang().session_count(1)).is_empty());
     }
 
     #[test]
