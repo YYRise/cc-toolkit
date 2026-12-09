@@ -3,7 +3,7 @@
 //! has one. They are only listed and deleted: there is nothing to resume.
 
 use super::{Model, project_label, project_label_of};
-use crate::claude::delete::{Leftover, find_leftovers};
+use crate::claude::delete::{Leftover, Unreadable, find_leftovers};
 use crate::claude::history::recall;
 use crate::claude::session::encode_project_dir;
 use crate::i18n::lang;
@@ -55,10 +55,11 @@ impl LeftoverItem {
 
 /// The leftovers in `model`'s scope, newest first: those of its project, or with
 /// `--all-projects` all of them, including those of no known project.
-pub fn load(model: &Model) -> Vec<LeftoverItem> {
-    let found = find_leftovers(&model.config);
+/// [`Unreadable`] when transcripts could not be looked for.
+pub fn load(model: &Model) -> Result<Vec<LeftoverItem>, Unreadable> {
+    let found = find_leftovers(&model.config)?;
     if found.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let ids: HashSet<String> = found.iter().map(|l| l.id.clone()).collect();
     let history = recall(&model.config, &ids);
@@ -105,7 +106,7 @@ pub fn load(model: &Model) -> Vec<LeftoverItem> {
         })
         .collect();
     items.sort_by_key(|i| std::cmp::Reverse(i.modified()));
-    items
+    Ok(items)
 }
 
 /// `MM-DD HH:MM   SIZE  ID8  project  title`, for `cck s -l`. Without `show_prompt`
@@ -130,11 +131,17 @@ pub fn columns(item: &LeftoverItem, title_width: usize, show_prompt: bool) -> St
     line
 }
 
-/// After the session list of `cck s -l`: the leftovers in its scope, if any. Their
-/// first prompts are shown in a terminal only: piped or redirected, a list tends to
-/// end up in files, logs or a model's context, and a leftover is often a session
-/// whose transcript was deleted on purpose.
+/// After the session list of `cck s -l`: the leftovers in its scope, if any, or why
+/// they could not be looked for. Their first prompts are shown in a terminal only:
+/// piped or redirected, a list tends to end up in files, logs or a model's context,
+/// and a leftover is often a session whose transcript was deleted on purpose.
 pub fn print_section(model: &Model) {
+    if let Some(path) = &model.leftovers_unreadable {
+        let path = project_label_of(&path.to_string_lossy());
+        println!();
+        println!("  {}", lang().leftovers_unreadable(&path));
+        return;
+    }
     if model.leftovers.is_empty() {
         return;
     }
@@ -272,6 +279,30 @@ pub(super) mod tests {
         fs::remove_dir_all(dir.path().join("session-env").join(C)).unwrap();
         m.reload().unwrap();
         assert_eq!(m.leftovers.len(), 2);
+    }
+
+    /// When transcripts cannot be looked for (a project linked into a disk not
+    /// mounted), there are no leftovers, and the header says why; once the disk is
+    /// back, so are they.
+    #[test]
+    fn the_header_says_when_leftovers_cannot_be_looked_for() {
+        let dir = config();
+        let c = dir.path();
+        let ext = c.join("projects/-w-ext");
+        std::os::unix::fs::symlink(c.join("Volumes/ext/-w-ext"), &ext).unwrap();
+        let mut m = model(c, true);
+        let l = lang();
+        assert!(m.leftovers.is_empty());
+        assert_eq!(m.leftovers_unreadable.as_deref(), Some(ext.as_path()));
+        for sort in [Sort::Time, Sort::Size] {
+            m.sort = sort;
+            assert!(m.counts_label().ends_with(l.leftovers_not_listed()));
+        }
+        fs::create_dir_all(c.join("Volumes/ext/-w-ext")).unwrap();
+        m.reload().unwrap();
+        assert_eq!(m.leftovers.len(), 3);
+        assert_eq!(m.leftovers_unreadable, None);
+        assert!(m.counts_label().ends_with(&l.leftovers_listed(3, "3K")));
     }
 
     #[test]

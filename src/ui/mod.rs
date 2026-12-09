@@ -9,7 +9,9 @@ pub mod report;
 pub mod tasks;
 pub mod theme;
 
-use crate::claude::delete::{Leftover, delete_leftovers, delete_sessions, is_session_id};
+use crate::claude::delete::{
+    Leftover, Unreadable, delete_leftovers, delete_sessions, is_session_id,
+};
 use crate::claude::running::running_session_ids;
 use crate::claude::session::{self, Group, Scope, Session};
 use crate::claude::{cleanup_period_days, home_dir};
@@ -35,6 +37,8 @@ pub struct Model {
     pub cleanup_days: u64,
     /// Data of sessions whose transcript is gone, in scope; see [`Model::load_leftovers`].
     pub leftovers: Vec<LeftoverItem>,
+    /// What could not be read when looking for leftovers: then none are listed.
+    pub leftovers_unreadable: Option<PathBuf>,
     /// Whether `reload` looks for leftovers again.
     with_leftovers: bool,
 }
@@ -68,6 +72,7 @@ impl Model {
             sort: Sort::Time,
             favorites: Favorites::load(&favorites::default_path()),
             leftovers: Vec::new(),
+            leftovers_unreadable: None,
             with_leftovers: false,
         };
         model.reload()?;
@@ -88,6 +93,7 @@ impl Model {
             sort: Sort::Time,
             favorites: Favorites::load(favorites),
             leftovers: Vec::new(),
+            leftovers_unreadable: None,
             with_leftovers: false,
         };
         model.reload()?;
@@ -104,7 +110,7 @@ impl Model {
         self.running = running_session_ids(&self.config);
         self.reload_favorites();
         if self.with_leftovers {
-            self.leftovers = leftovers::load(self);
+            self.find_leftovers();
         }
         Ok(())
     }
@@ -113,7 +119,14 @@ impl Model {
     /// them, so other commands (the session-start hook) do not pay for the search.
     pub fn load_leftovers(&mut self) {
         self.with_leftovers = true;
-        self.leftovers = leftovers::load(self);
+        self.find_leftovers();
+    }
+
+    fn find_leftovers(&mut self) {
+        (self.leftovers, self.leftovers_unreadable) = match leftovers::load(self) {
+            Ok(items) => (items, None),
+            Err(Unreadable(path)) => (Vec::new(), Some(path)),
+        };
     }
 
     /// Bytes held by the leftovers in scope.
@@ -235,7 +248,10 @@ impl Model {
             l.sort_label(self.sort)
         );
         let n = self.leftovers.len();
-        if n > 0 {
+        if self.leftovers_unreadable.is_some() {
+            label += " · ";
+            label += l.leftovers_not_listed();
+        } else if n > 0 {
             label += " · ";
             label += &match self.sort {
                 Sort::Time => l.leftovers_hint(n),
@@ -739,6 +755,7 @@ mod tests {
             favorites: Favorites::load(Path::new("/nonexistent/cck/favorites.json")),
             cleanup_days: 30,
             leftovers: Vec::new(),
+            leftovers_unreadable: None,
             with_leftovers: false,
         }
     }
@@ -1129,7 +1146,7 @@ mod confirm_tests {
             let id = format!("dddddddd-0000-4000-8000-{i:012x}");
             fixture::old_dir(&c.join("file-history").join(id), 1 << 10);
         }
-        let before = crate::claude::delete::find_leftovers(c);
+        let before = crate::claude::delete::find_leftovers(c).unwrap();
         assert_eq!(before.len(), 15);
         let m = fixture::model(c, false);
         assert_eq!(m.leftovers.len(), 1, "only one in this project");
@@ -1143,7 +1160,7 @@ mod confirm_tests {
         assert!(matches!(out.unwrap(), Outcome::Deleted));
         assert_eq!(asked, [l.confirm_delete(&l.delete_what(1, 0), &size)]);
         assert!(!picked[0].path.exists());
-        assert_eq!(crate::claude::delete::find_leftovers(c), before);
+        assert_eq!(crate::claude::delete::find_leftovers(c).unwrap(), before);
         assert_eq!(fs::read(c.join("history.jsonl")).unwrap(), history);
     }
 
@@ -1167,7 +1184,7 @@ mod confirm_tests {
         let fav = dir.path().join("favorites.json");
         let m = Model::load_test(c.clone(), "/w/app".into(), true, &fav).unwrap();
         assert!(m.find(live).is_some());
-        let leftovers = crate::claude::delete::find_leftovers(&c);
+        let leftovers = crate::claude::delete::find_leftovers(&c).unwrap();
         assert!(leftovers.iter().all(|l| l.id != live));
 
         let picked = [m.find(other).unwrap().0];

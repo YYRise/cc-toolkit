@@ -401,6 +401,36 @@ fn session_start_hook_warns_about_expiring_favorites() {
 
 /// A directory `config/rel` holding one file of `bytes` bytes, both three days old:
 /// what a session leaves behind once its transcript is gone.
+/// A project directory linked into a disk not mounted: no leftovers are listed, and
+/// the list says why.
+#[test]
+fn leftovers_not_listed_when_a_project_cannot_be_read() {
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd = cwd.path().canonicalize().unwrap();
+    let config = fixture(&cwd, 1);
+    let c = config.path();
+    let data = tempfile::tempdir().unwrap();
+    leftover(c, "file-history/aaaaaaaa-0000-4000-8000-000000000001", 100);
+    let list = || {
+        let out = cck_with(c, &cwd, data.path(), &["s", "-l", "-a"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(list().contains("aaaaaaaa"));
+
+    std::os::unix::fs::symlink(c.join("Volumes/ext"), c.join("projects/-w-ext")).unwrap();
+    let out = list();
+    assert!(!out.contains("aaaaaaaa"), "{out}");
+    let last = out.lines().last().unwrap().trim();
+    assert!(last.starts_with("Leftovers not listed: "), "{out}");
+    assert!(
+        last.ends_with("/projects/-w-ext cannot be read (a link into a disk not mounted, say), so which transcripts are gone is unknown"),
+        "{out}"
+    );
+}
+
 fn leftover(config: &Path, rel: &str, bytes: usize) {
     let path = config.join(rel);
     fs::create_dir_all(&path).unwrap();

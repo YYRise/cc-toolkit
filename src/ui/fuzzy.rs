@@ -1697,6 +1697,7 @@ mod tests {
             )),
             cleanup_days: 30,
             leftovers: Vec::new(),
+            leftovers_unreadable: None,
             with_leftovers: false,
         }
     }

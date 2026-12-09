@@ -569,6 +569,24 @@ impl Lang {
             Lang::En => format!("{n} leftover{} ({size})", plural(n)),
         }
     }
+    /// In the header when leftovers could not be looked for.
+    pub fn leftovers_not_listed(self) -> &'static str {
+        self.pick(
+            "残留未列出（有目录读不了）",
+            "leftovers not listed (a directory cannot be read)",
+        )
+    }
+    /// After `cck s -l` when leftovers could not be looked for.
+    pub fn leftovers_unreadable(self, path: &str) -> String {
+        match self {
+            Lang::Zh => format!(
+                "残留未列出：读不了 {path}（比如软链接指向没挂载的磁盘），无法确认哪些会话的对话记录已不在"
+            ),
+            Lang::En => format!(
+                "Leftovers not listed: {path} cannot be read (a link into a disk not mounted, say), so which transcripts are gone is unknown"
+            ),
+        }
+    }
     pub fn leftover_refused(self) -> &'static str {
         self.pick(
             "残留无法恢复或收藏，只能用 Ctrl-X 删除",
