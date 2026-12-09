@@ -198,7 +198,7 @@ Deletion cannot be undone. Your prompt history (`~/.claude/history.jsonl`) is no
 
 To delete leftovers, select them (Tab) and press Ctrl-X; the confirmation lists them in a section of their own. Deleting sessions still removes every other leftover with the same answer.
 
-Running sessions are never leftovers, nor is anything changed within the last day (a session that has just started may not have written its transcript yet). Each leftover is looked up again right before deleting, and only the paths it was listed with that still match are removed.
+Running sessions are never leftovers, nor is anything changed within the last day (a session that has just started may not have written its transcript yet). Transcripts are looked for in symlinked project directories too, and if any project directory cannot be read, nothing counts as a leftover: a transcript may still be in there. Each leftover is looked up again right before deleting, and only the paths it was listed with that still match are removed.
 
 Safety rules: a session is skipped if a live Claude Code process has it open (checked from `~/.claude/sessions/<pid>.json`, again right before deleting); only names that are session UUIDs directly under `projects/<project>/` are accepted; symlinks are removed as links and never followed.
 

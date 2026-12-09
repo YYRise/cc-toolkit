@@ -162,7 +162,7 @@ pub(super) mod tests {
     }
 
     /// A directory holding one file of `bytes` bytes, both three days old.
-    fn old_dir(path: &Path, bytes: usize) {
+    pub fn old_dir(path: &Path, bytes: usize) {
         fs::create_dir_all(path).unwrap();
         fs::write(path.join("f"), "x".repeat(bytes)).unwrap();
         age(&path.join("f"));

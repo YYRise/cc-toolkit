@@ -19,6 +19,7 @@ use super::session::Session;
 use anyhow::{Result, bail};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -146,28 +147,46 @@ const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 3600);
 /// Per-session paths (`projects/<p>/<id>/`, `session-env/<id>`, `file-history/<id>`,
 /// `tasks/<id>`) whose session has no transcript in any project, is not running, and
 /// that nothing touched for [`ORPHAN_MIN_AGE`].
+///
+/// Transcripts are looked for in every project directory, symlinked ones too, and
+/// when one of them cannot be read there are no orphans at all: a session whose
+/// transcript cannot be seen is not known to be gone. A symlinked project's own
+/// `<id>/` directories are never orphans, since removing them would go through the
+/// link.
 pub fn find_orphans(config_dir: &Path) -> Vec<Orphan> {
     let running = running_session_ids(config_dir);
     find_orphans_at(config_dir, SystemTime::now(), None, &|id| {
         running.contains(id)
     })
+    .unwrap_or_default()
 }
 
 /// [`find_orphans`] as of `now`, for session `only` if given, with `running` saying
-/// which sessions run.
+/// which sessions run. `None` when a project directory cannot be read.
 fn find_orphans_at(
     config_dir: &Path,
     now: SystemTime,
     only: Option<&str>,
     running: &dyn Fn(&str) -> bool,
-) -> Vec<Orphan> {
+) -> Option<Vec<Orphan>> {
     let mut transcripts = HashSet::new();
     let mut candidates = Vec::new();
-    for project in read_dir_paths(&config_dir.join("projects")) {
-        if !fs::symlink_metadata(&project).is_ok_and(|m| m.is_dir()) {
-            continue;
-        }
-        for path in read_dir_paths(&project) {
+    for project in list_dir(&config_dir.join("projects"))? {
+        let linked = match fs::symlink_metadata(&project) {
+            Ok(m) if m.is_dir() => false,
+            Ok(m) if m.file_type().is_symlink() => match fs::metadata(&project) {
+                Ok(target) if target.is_dir() => true,
+                Ok(_) => continue,
+                // A dangling link holds no transcript.
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(_) => return None,
+            },
+            Ok(_) => continue,
+            // Removed since it was listed: so are its transcripts.
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        for path in list_dir(&project)? {
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
@@ -175,7 +194,9 @@ fn find_orphans_at(
                 Some(id) if is_session_id(id) => {
                     transcripts.insert(id.to_string());
                 }
-                _ if is_session_id(name) => candidates.push((name.to_string(), path.clone())),
+                _ if !linked && is_session_id(name) => {
+                    candidates.push((name.to_string(), path.clone()))
+                }
                 _ => {}
             }
         }
@@ -205,7 +226,19 @@ fn find_orphans_at(
         })
         .collect();
     orphans.sort_by(|a, b| a.path.cmp(&b.path));
-    orphans
+    Some(orphans)
+}
+
+/// The paths in `dir`: none if it does not exist, `None` if it cannot be read.
+fn list_dir(dir: &Path) -> Option<Vec<PathBuf>> {
+    match fs::read_dir(dir) {
+        Ok(entries) => entries
+            .map(|e| e.map(|e| e.path()))
+            .collect::<Result<_, _>>()
+            .ok(),
+        Err(e) if e.kind() == ErrorKind::NotFound => Some(Vec::new()),
+        Err(_) => None,
+    }
 }
 
 /// What is left of one session whose transcript is gone: its paths that
@@ -328,6 +361,7 @@ fn delete_leftovers_with(
             find_orphans_at(config_dir, SystemTime::now(), Some(&leftover.id), &|_| {
                 is_running
             })
+            .unwrap_or_default()
             .into_iter()
             .map(|o| o.path)
             .collect();
@@ -759,6 +793,78 @@ mod tests {
             fs::read_to_string(outside.path().join("precious")).unwrap(),
             "keep me"
         );
+    }
+
+    /// A project directory that is a symlink: its transcripts count, so its sessions'
+    /// data is no leftover, and its own `<id>/` directories are never leftovers, since
+    /// removing them would go through the link. A dangling link is no trouble.
+    #[test]
+    fn a_symlinked_project_counts_but_is_not_entered() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path().join("config");
+        let elsewhere = dir.path().join("elsewhere/-w-sym");
+        let live = "aaaaaaaa-0000-4000-8000-000000000001";
+        let gone = "aaaaaaaa-0000-4000-8000-000000000002";
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join(format!("{live}.jsonl")), "x").unwrap();
+        leftover(dir.path(), "elsewhere/-w-sym", gone, 1);
+        fs::create_dir_all(c.join("projects")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, c.join("projects/-w-sym")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), c.join("projects/-x")).unwrap();
+        leftover(&c, "file-history", live, 1);
+        leftover(&c, "file-history", gone, 1);
+
+        let found = find_leftovers(&c);
+        let ids: Vec<&str> = found.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(ids, [gone]);
+        let paths: Vec<&Path> = found[0].parts.iter().map(|o| o.path.as_path()).collect();
+        assert_eq!(paths, [c.join("file-history").join(gone)]);
+    }
+
+    /// Keeps `path` unreadable while alive.
+    struct Unreadable<'a>(&'a Path);
+
+    impl<'a> Unreadable<'a> {
+        /// `None` when permissions are not enforced (as for root).
+        fn new(path: &'a Path) -> Option<Self> {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+            let lock = Unreadable(path);
+            fs::read_dir(path).is_err().then_some(lock)
+        }
+    }
+
+    impl Drop for Unreadable<'_> {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    /// A project directory that cannot be read hides its transcripts: then nothing is
+    /// a leftover, neither in the list nor when looked up again before deleting.
+    #[test]
+    fn an_unreadable_project_means_no_leftovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path();
+        let a = "aaaaaaaa-0000-4000-8000-000000000001";
+        fs::create_dir_all(c.join("projects/-p")).unwrap();
+        let locked = c.join("projects/-locked");
+        fs::create_dir_all(&locked).unwrap();
+        leftover(c, "file-history", a, 2);
+        let found = find_leftovers(c);
+        assert_eq!(found.len(), 1);
+
+        let Some(_lock) = Unreadable::new(&locked) else {
+            eprintln!("skipped: permissions are not enforced here");
+            return;
+        };
+        assert!(find_orphans(c).is_empty());
+        assert!(find_leftovers(c).is_empty());
+        let report = delete_leftovers(c, &[&found[0]]);
+        assert_eq!(report.removed, 0);
+        assert_eq!(report.skipped, [a]);
+        assert!(c.join("file-history").join(a).exists());
     }
 
     #[test]

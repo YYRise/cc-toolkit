@@ -958,6 +958,36 @@ mod confirm_tests {
         assert_eq!(fs::read(c.join("history.jsonl")).unwrap(), history);
     }
 
+    /// Sessions in a project directory that is a symlink are listed, and their data is
+    /// not taken for leftovers: deleting another session leaves it alone.
+    #[test]
+    fn data_of_sessions_in_a_symlinked_project_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path().join("config");
+        let elsewhere = dir.path().join("elsewhere/-w-sym");
+        let live = "0123abcd-0000-4000-8000-0000000000aa";
+        let other = "0123abcd-0000-4000-8000-0000000000bb";
+        let line = r#"{"type":"user","cwd":"/w/app","message":{"content":"hi"}}"#;
+        for (p, id) in [(&elsewhere, live), (&c.join("projects/-w-app"), other)] {
+            fs::create_dir_all(p).unwrap();
+            fs::write(p.join(format!("{id}.jsonl")), format!("{line}\n")).unwrap();
+        }
+        std::os::unix::fs::symlink(&elsewhere, c.join("projects/-w-sym")).unwrap();
+        let history = c.join("file-history").join(live);
+        fixture::old_dir(&history, 100);
+        let fav = dir.path().join("favorites.json");
+        let m = Model::load_test(c.clone(), "/w/app".into(), true, &fav).unwrap();
+        assert!(m.find(live).is_some());
+        assert!(find_leftovers(&c).iter().all(|l| l.id != live));
+
+        let picked = [m.find(other).unwrap().0];
+        let out = confirm_and_delete_with(&m, &picked, &[], |_| Ok(Some("y".into())));
+        assert!(matches!(out.unwrap(), Outcome::Deleted));
+        assert!(!c.join(format!("projects/-w-app/{other}.jsonl")).exists());
+        assert!(history.join("f").exists());
+        assert!(elsewhere.join(format!("{live}.jsonl")).exists());
+    }
+
     #[test]
     fn unmarking_two_favorites_asks_first_default_no() {
         let l = lang();
