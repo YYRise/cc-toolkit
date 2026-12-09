@@ -14,7 +14,7 @@ use crate::claude::parse::{Role, preview_messages};
 use crate::claude::resume::{self, Place};
 use crate::claude::session::Session;
 use crate::i18n::lang;
-use crate::text::{human_size, pad_left, pad_right, short_time, truncate};
+use crate::text::{char_width, human_size, pad_left, pad_right, short_time, str_width, truncate};
 use anyhow::{Result, anyhow, bail};
 use chrono::{DateTime, Local};
 use ratatui::style::Style;
@@ -28,7 +28,7 @@ use std::io::BufReader;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::time::SystemTime;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_width::UnicodeWidthStr;
 
 /// A project header line in `--all-projects` mode. It cannot be selected: Tab and
 /// Ctrl-A skip it, so skim's selection count is a count of sessions. skim draws such
@@ -110,7 +110,7 @@ impl SkimItem for SessionRow {
         let matches = ctx.matches.clone();
         let mut width = ctx.container_width;
         if self.tree {
-            width = width.saturating_sub(theme::row_prefix().width());
+            width = width.saturating_sub(str_width(&theme::row_prefix().content));
         }
         // Let skim highlight the search matches on the full text first: it maps match
         // positions onto this exact string, so it must not be shortened beforehand.
@@ -303,6 +303,8 @@ fn skip_chars(line: Line<'_>, n: usize) -> Line<'_> {
 /// place, which `ellipsis` makes from the char range it replaces. Chars after `fit`
 /// may still overflow. A line whose first `fit` chars fit comes back unchanged; when
 /// even the whole range is not enough, all of it goes and the line stays too wide.
+/// Columns are counted by `char_width`: skim, which cuts what it counts past the
+/// list's edge, then keeps the first `fit` chars whole.
 fn shorten_chars<'a>(
     line: Line<'a>,
     (start, end): (usize, usize),
@@ -313,7 +315,7 @@ fn shorten_chars<'a>(
     let chars: Vec<char> = line.spans.iter().flat_map(|s| s.content.chars()).collect();
     let fit_width: usize = chars[..fit.min(chars.len())]
         .iter()
-        .map(|c| c.width().unwrap_or(0))
+        .map(|&c| char_width(c))
         .sum();
     let over = fit_width.saturating_sub(width);
     let end = end.min(chars.len());
@@ -325,7 +327,7 @@ fn shorten_chars<'a>(
     let mut freed = 0;
     while cut > start && freed < need {
         cut -= 1;
-        freed += chars[cut].width().unwrap_or(0);
+        freed += char_width(chars[cut]);
     }
     // "pagination…", not "pagination …".
     while cut > start && chars[cut - 1] == ' ' {
@@ -1672,6 +1674,55 @@ mod tests {
         m.sort = Sort::Time;
         let line = shown(&grouped_rows(&m, false)[1], 200);
         assert!(line.ends_with(&running_mark()), "{line}");
+    }
+
+    /// Columns skim counts in `s`, by its `char_display_width`: it cuts the end off a
+    /// row it counts wider than the list.
+    fn skim_width(s: &str) -> usize {
+        s.chars()
+            .map(|c| {
+                if c == '\u{FE0F}' || unicode_display_width::is_double_width(c) {
+                    2
+                } else {
+                    1
+                }
+            })
+            .sum()
+    }
+
+    #[test]
+    fn skim_keeps_the_running_mark_after_a_title_it_counts_wider() {
+        // On screen "⚠️" takes two columns and "é" one; skim counts three and two.
+        let titles = [
+            "⚠\u{FE0F} ⚠\u{FE0F} ⚠\u{FE0F} Deploy failed on staging, rollback needed now",
+            "Cafe\u{301} cre\u{300}me bru\u{302}le\u{301}e, a\u{301} la carte, and the rest",
+        ];
+        for title in titles {
+            for (all, sort) in [
+                (false, Sort::Size),
+                (true, Sort::Size),
+                (false, Sort::Time),
+                (true, Sort::Time),
+            ] {
+                let mut m = model(vec![session(1, "p", 1, title)], sort);
+                m.all = all;
+                m.running.insert(session(1, "", 0, "").id);
+                let mark = if sort == Sort::Size {
+                    RUNNING_DOT.to_string()
+                } else {
+                    running_mark()
+                };
+                let items = rows(&m, false);
+                let row = items.iter().find(|row| !is_header(row)).unwrap();
+                // From the narrowest list that has room for the mark in every case.
+                for width in [45, 60, 80] {
+                    let line = shown(row, width);
+                    assert!(skim_width(&line) <= width, "{width}: {line:?}");
+                    assert!(line.ends_with(&mark), "{width}: {line:?}");
+                    assert!(line.contains('…'), "{width}: {line:?}");
+                }
+            }
+        }
     }
 
     #[test]

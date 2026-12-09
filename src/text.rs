@@ -1,18 +1,38 @@
 //! Terminal text helpers. Widths are display columns: CJK characters take two.
+//! Text is cut to fit by `char_width`, padded by what the terminal draws.
 
 use chrono::{DateTime, Local};
 use std::time::SystemTime;
+use unicode_display_width::is_double_width;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-/// Cuts `s` to at most `max` columns, ending with `…` when cut.
+/// Columns `c` may take: the more of what the terminal draws and of skim's count,
+/// which is two for U+FE0F and double-width characters and one for any other,
+/// zero-width ones too. skim cuts off the end of a row it counts wider than the
+/// list, so text that fits by this count keeps its end in skim as well.
+pub fn char_width(c: char) -> usize {
+    let skim = if c == '\u{FE0F}' || is_double_width(c) {
+        2
+    } else {
+        1
+    };
+    skim.max(c.width().unwrap_or(0))
+}
+
+/// Columns `s` may take, by `char_width`.
+pub fn str_width(s: &str) -> usize {
+    s.chars().map(char_width).sum()
+}
+
+/// Cuts `s` to at most `max` columns by `char_width`, ending with `…` when cut.
 pub fn truncate(s: &str, max: usize) -> String {
-    if s.width() <= max {
+    if str_width(s) <= max {
         return s.to_string();
     }
     let mut out = String::new();
     let mut width = 0;
     for c in s.chars() {
-        let w = c.width().unwrap_or(0);
+        let w = char_width(c);
         if width + w + 1 > max {
             break;
         }
@@ -78,6 +98,44 @@ mod tests {
         assert_eq!(truncate("abcdef", 4), "abc…");
         assert_eq!(truncate("中文标题很长", 7), "中文标…");
         assert_eq!(truncate("中文标题很长", 7).width(), 7);
+    }
+
+    #[test]
+    fn widths_are_the_most_either_count_gives() {
+        // skim's count, larger: U+FE0F is two, a zero-width char one.
+        assert_eq!(str_width("⚠\u{FE0F}"), 3);
+        assert_eq!(str_width("e\u{301}"), 2);
+        assert_eq!(str_width("👨\u{200d}👩"), 5);
+        // Both agree.
+        assert_eq!(str_width("表格 ok"), 7);
+    }
+
+    #[test]
+    fn truncate_cuts_only_when_it_must() {
+        // Six columns by skim's count, four on screen, two by unicode-width per char:
+        // it used to keep every char and still add the ellipsis.
+        let warn = "⚠\u{FE0F}⚠\u{FE0F}";
+        assert_eq!(truncate(warn, 6), warn);
+        assert_eq!(truncate(warn, 3), "⚠…");
+        for s in [
+            "",
+            "abc",
+            warn,
+            "café",
+            "e\u{301}e\u{301}e\u{301}",
+            "👨\u{200d}👩\u{200d}👧 family",
+            "表格改成服务端分页",
+            "mixed 表格 ⚠\u{FE0F} e\u{301} end",
+        ] {
+            for max in 1..=16 {
+                let out = truncate(s, max);
+                assert!(str_width(&out) <= max, "{s:?} {max}: {out:?}");
+                if out != s {
+                    let kept = out.strip_suffix('…').unwrap();
+                    assert!(s.starts_with(kept) && kept.len() < s.len(), "{s:?} {max}");
+                }
+            }
+        }
     }
 
     #[test]

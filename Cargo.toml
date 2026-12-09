@@ -31,6 +31,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Library only: no CLI, image preview or IPC listener.
 skim = { version = "5.9", default-features = false }
+# The table skim measures rows with, to fit rows the way skim cuts them.
+unicode-display-width = "0.3"
 unicode-width = "0.2"
 
 [dev-dependencies]

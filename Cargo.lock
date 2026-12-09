@@ -246,6 +246,7 @@ dependencies = [
  "serde_json",
  "skim",
  "tempfile",
+ "unicode-display-width",
  "unicode-width 0.2.3",
 ]
 
