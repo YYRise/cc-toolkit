@@ -25,17 +25,23 @@ English | [简体中文](README.zh-CN.md)
 
 ## Install
 
+**Homebrew** (macOS / Linux):
+
+```sh
+brew install yyrise/tap/cck
+```
+
+**Cargo** (Rust 1.91+):
+
+```sh
+cargo install --locked cck
+```
+
 **Prebuilt binary** (macOS / Linux, x86_64 / arm64): download the archive for your platform from [Releases](https://github.com/YYRise/cc-toolkit/releases), then put `cck` on your `PATH`:
 
 ```sh
 tar -xzf cck-*.tar.gz
-mv cck ~/.local/bin/        # or /usr/local/bin
-```
-
-**From source** (Rust 1.91+):
-
-```sh
-cargo install --git https://github.com/YYRise/cc-toolkit
+mv cck-*/cck ~/.local/bin/  # or /usr/local/bin
 ```
 
 ## Usage

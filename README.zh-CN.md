@@ -25,17 +25,23 @@
 
 ## 安装
 
+**Homebrew**（macOS / Linux）：
+
+```sh
+brew install yyrise/tap/cck
+```
+
+**Cargo**（需要 Rust 1.91+）：
+
+```sh
+cargo install --locked cck
+```
+
 **预编译二进制**（macOS / Linux，x86_64 / arm64）：从 [Releases](https://github.com/YYRise/cc-toolkit/releases) 下载对应平台的压缩包，然后把 `cck` 放到 `PATH` 里：
 
 ```sh
 tar -xzf cck-*.tar.gz
-mv cck ~/.local/bin/        # 或 /usr/local/bin
-```
-
-**从源码安装**（需要 Rust 1.91+）：
-
-```sh
-cargo install --git https://github.com/YYRise/cc-toolkit
+mv cck-*/cck ~/.local/bin/  # 或 /usr/local/bin
 ```
 
 ## 用法

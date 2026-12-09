@@ -9,6 +9,8 @@ repository = "https://github.com/YYRise/cc-toolkit"
 readme = "README.md"
 keywords = ["claude", "claude-code", "cli", "sessions"]
 categories = ["command-line-utilities"]
+# Screenshots, CI, release scripts and the Claude Code plugin live in the repo only.
+exclude = ["docs/", ".github/", ".claude-plugin/", "plugin/", "scripts/"]
 
 [dependencies]
 anyhow = "1"
