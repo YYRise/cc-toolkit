@@ -23,6 +23,7 @@ use rayon::prelude::*;
 use skim::item::MatchedItem;
 use skim::prelude::*;
 use skim::tui::options::TuiLayout;
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::BufReader;
 use std::ops::Range;
@@ -686,13 +687,18 @@ fn target(current: Option<&MatchedItem>) -> Target {
     }
 }
 
-/// Ids of the sessions and of the leftovers among picked lines, in order. Group
-/// headers have none; the content rows of one session (adjacent) give one id.
+/// Ids of the sessions and of the leftovers among picked lines, in order, each once.
+/// Group headers have none; the content rows of one session give one id, adjacent or
+/// not.
 fn picked_ids(chosen: &[MatchedItem]) -> (Vec<String>, Vec<String>) {
-    let mut sessions: Vec<String> = chosen.iter().filter_map(row_session_id).collect();
-    sessions.dedup();
-    let leftovers = chosen.iter().filter_map(row_leftover_id).collect();
-    (sessions, leftovers)
+    fn unique(ids: impl Iterator<Item = String>) -> Vec<String> {
+        let mut seen = HashSet::new();
+        ids.filter(|id| seen.insert(id.clone())).collect()
+    }
+    (
+        unique(chosen.iter().filter_map(row_session_id)),
+        unique(chosen.iter().filter_map(row_leftover_id)),
+    )
 }
 
 /// One message in content mode. Only the message text is searched.
@@ -1564,6 +1570,12 @@ mod tests {
         // Only leftovers picked: nothing for Ctrl-O to mark.
         let (sessions, _) = picked_ids(&chosen[..1]);
         assert!(sessions.is_empty());
+        // Picked more than once, apart (several messages of one session in content
+        // mode): still one id each, in the order first picked.
+        let twice = [&chosen[..], &chosen[..]].concat();
+        let (sessions, leftovers) = picked_ids(&twice);
+        assert_eq!(sessions, [S]);
+        assert_eq!(leftovers, [A, B]);
     }
 
     #[test]
