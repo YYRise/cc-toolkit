@@ -1,6 +1,9 @@
 name: Release
 
-# Push a tag like v0.1.0 to build binaries and publish a GitHub release.
+# Push a tag like v0.1.8 to build the binaries into a draft release. Publishing
+# the draft on the Releases page is the approval step: it runs publish.yml
+# (crates.io), and the Homebrew tap picks the release up by itself.
+# See docs/RELEASING.md.
 on:
   push:
     tags: ["v*"]
@@ -12,7 +15,18 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the tag against Cargo.toml and main
+        run: scripts/check-release.sh "$GITHUB_REF_NAME"
+
   build:
+    needs: check
     strategy:
       fail-fast: false
       matrix:
@@ -28,10 +42,14 @@ jobs:
             os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          targets: ${{ matrix.target }}
+          persist-credentials: false
+      # rustup comes with the runner images: no third-party action needed.
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }} --no-self-update
+          rustup default stable
       - name: Install musl tools
         if: contains(matrix.target, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
@@ -45,10 +63,11 @@ jobs:
           cp "target/${{ matrix.target }}/release/cck" README.md README.zh-CN.md LICENSE "$name/"
           tar -czf "$name.tar.gz" "$name"
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
           path: cck-*.tar.gz*
+          if-no-files-found: error
 
   release:
     needs: build
@@ -56,11 +75,28 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: dist/*
-          generate_release_notes: true
+      - name: Check the archives against their checksums
+        working-directory: dist
+        run: shasum -a 256 -c ./*.sha256
+      # gh comes with the runner image, so the job that can write to the
+      # repository runs no third-party action.
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A re-run replaces the files of the draft it made before; a
+          # published release is never changed.
+          if draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" != true ]; then
+              echo "::error::$GITHUB_REF_NAME is already published"
+              exit 1
+            fi
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+          fi
