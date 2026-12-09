@@ -7,7 +7,7 @@ English | [简体中文](README.zh-CN.md)
 - `cck sessions` lets you browse, search, resume and delete the local conversations that `/resume` lists, across all projects and down to the text of every message. Claude Code itself has no command for deleting them.
 - `cck tasks` shows what Claude Code is running in the background, the background sessions (`claude --bg`) and the shell commands sessions started (dev servers, watchers), and lets you open, stop or remove them.
 
-![cck sessions: sessions grouped by project, with a preview of the highlighted one](docs/images/titles-en.png)
+![cck sessions: browse sessions grouped by project, filter by title, search message text, sort by size](docs/images/demo-en.gif)
 
 > Unofficial community tool, not affiliated with Anthropic. It reads Claude Code's local data files, whose format is internal and may change between versions.
 

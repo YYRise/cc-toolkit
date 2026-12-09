@@ -7,7 +7,7 @@
 - `cck sessions` 用来浏览、搜索、恢复和删除 `/resume` 里列出的本地对话，可以跨所有项目，也能搜到每条消息的内容。删除对话这件事，Claude Code 自己没有提供命令。
 - `cck tasks` 列出 Claude Code 在后台跑着的东西：后台会话（`claude --bg`），以及会话里启动的后台命令（dev server、watch 之类），可以进入、停止或移除。
 
-![cck sessions：会话按项目分组，右侧预览光标所在的会话](docs/images/titles-zh.png)
+![cck sessions：按项目分组浏览会话，按标题筛选，搜索消息内容，按大小排序](docs/images/demo-zh.gif)
 
 > 非官方社区工具，与 Anthropic 无关。它读取 Claude Code 的本地数据文件，这些文件的格式属于内部实现，可能随版本变化。
 
