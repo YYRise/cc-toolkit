@@ -960,8 +960,9 @@ Keys of each screen: cck s --help, cck t --help",
           cleanupPeriodDays（默认 30 天）自动清理不活跃的会话，收藏也不例外
   Tab     多选
   Ctrl-A  全选列表里显示的行；已经全选时取消全选，部分选中时反选。
-          先过滤再全选：搜标题时输入 'shop-api 只留这个项目的会话
-          （词前加 ' 表示精确匹配）
+          先过滤再全选：加 -a 时搜标题输入 'shop-api，会留下标题或项目
+          路径里含 shop-api 的所有会话，shop-api-v2 这样的项目也在内
+          （词前加 ' 表示精确匹配）。确认删除前，先看清 Ctrl-X 列出的清单
   Ctrl-X  删除选中的会话，先列出清单并询问 [y/N]；运行中的会话不会被删；
           记录已不存在的残留也会列出并一起清理
           一次删 10 项及以上，或其中有收藏时，要输入数量确认，只按 y 不会删除
@@ -980,8 +981,10 @@ Keys of each screen: cck s --help, cck t --help",
           deletes idle sessions after cleanupPeriodDays (default 30), favorites too
   Tab     select several
   Ctrl-A  select every row shown; when all are selected, unselect them; a partial
-          selection is inverted. Filter first: in the title list 'shop-api keeps
-          one project's sessions (a word starting with ' must match exactly)
+          selection is inverted. Filter first: with -a, 'shop-api in the title
+          list keeps each session whose title or project path contains shop-api,
+          those of a project named shop-api-v2 too (a word starting with ' must
+          match exactly). Before you confirm a delete, read the list Ctrl-X shows
   Ctrl-X  delete the selected sessions after listing them and asking [y/N];
           running sessions are never deleted; leftovers of sessions whose
           transcript is gone are listed and cleaned too

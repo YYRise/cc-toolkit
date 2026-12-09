@@ -86,7 +86,7 @@ Fuzzy finder keys:
 | Ctrl-S | switch between sorting by time and by size; by size, sessions of all projects form one list, largest first, with leftovers (sessions with no transcript left; see *What gets deleted* below) among them |
 | Ctrl-O | mark / unmark the selected sessions as favorites (the highlighted one if none is selected) |
 | Tab | select / unselect (multi-select) |
-| Ctrl-A | select every row shown; when all are selected, unselect them; a partial selection is inverted. Filter first to narrow it down: in the title list, `'shop-api` keeps one project's sessions; without the `'`, fuzzy matching also catches loosely related titles |
+| Ctrl-A | select every row shown; when all are selected, unselect them; a partial selection is inverted. Filter first to narrow it down: listing every project (`-a`), `'shop-api` in the title list keeps each session whose title or project path contains shop-api, those of a project named shop-api-v2 too; without the `'`, fuzzy matching also catches loosely related titles. Before you confirm a delete, read the list Ctrl-X shows |
 | Ctrl-X | delete the selected sessions and leftovers, or the highlighted one if none is selected (asks first; 10 or more at once, or any favorite among them, asks you to type the count) |
 | Esc | quit |
 
