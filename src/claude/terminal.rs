@@ -103,6 +103,8 @@ pub struct Probe {
     pub servers: Vec<Server>,
     /// The tmux pane cck runs in: its server's socket and the pane's id.
     pub own: Option<(PathBuf, String)>,
+    /// cck runs inside tmux (`$TMUX` is set), even if its server did not answer.
+    pub inside_tmux: bool,
     /// cck runs in iTerm2.
     pub in_iterm: bool,
     /// The process table, to tell which app a process runs under.
@@ -145,6 +147,7 @@ impl Probe {
         Probe {
             servers,
             own,
+            inside_tmux: std::env::var_os("TMUX").is_some_and(|v| !v.is_empty()),
             in_iterm: iterm::inside(),
             procs: if everything {
                 procs::list().unwrap_or_default()
@@ -183,8 +186,9 @@ pub enum Route {
     Tab(Tab),
     /// It runs in a tmux session no client shows: attach to that.
     Attach { socket: PathBuf, pane: Pane },
-    /// Like `Attach`, but cck itself runs in another tmux server, where attaching
-    /// would nest tmux: only the command can be handed over.
+    /// Like `Attach`, but cck itself runs inside tmux (another server, or its own
+    /// when that did not answer), where attaching would nest tmux: only the command
+    /// can be handed over.
     Elsewhere { socket: PathBuf, pane: Pane },
     /// It runs in tmux, in a server cck could not reach.
     LostTmux,
@@ -247,7 +251,8 @@ fn in_tmux(server: &Server, pane: &Pane, p: &Probe) -> Route {
             outer,
         };
     }
-    if p.own.is_some() {
+    // tmux itself refuses to attach where `$TMUX` is set.
+    if p.own.is_some() || p.inside_tmux {
         Route::Elsewhere { socket, pane }
     } else {
         Route::Attach { socket, pane }
@@ -439,6 +444,7 @@ mod tests {
     fn probe(servers: Vec<Server>, own: Option<(&str, &str)>) -> Probe {
         Probe {
             servers,
+            inside_tmux: own.is_some(),
             own: own.map(|(s, p)| (PathBuf::from(s), p.to_string())),
             in_iterm: false,
             procs: table(),
@@ -522,6 +528,16 @@ mod tests {
         assert_eq!(
             route(30, TARGET, &probe(vec![s.clone()], None)),
             Route::Attach {
+                socket: socket.clone(),
+                pane: target.clone()
+            }
+        );
+        // Inside tmux, even with no answer from its own server: no attaching either.
+        let mut p = probe(vec![s.clone()], None);
+        p.inside_tmux = true;
+        assert_eq!(
+            route(30, TARGET, &p),
+            Route::Elsewhere {
                 socket: socket.clone(),
                 pane: target.clone()
             }

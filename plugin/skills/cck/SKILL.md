@@ -71,9 +71,9 @@ prints:
 - Neither iTerm nor tmux: it printed the command (and copied it); give it to the
   user.
 - It failed because the session is running but its tab was not found: tell the
-  user where it runs (pid, terminal) instead of opening it again. If it says the
-  session runs in another tmux server, give the user the command it printed, to
-  run outside tmux.
+  user where it runs (pid, terminal) instead of opening it again. If it says to
+  run a command outside tmux (attaching from inside would nest tmux), give the
+  user that command.
 
 Never run `claude --resume` or `claude attach` yourself: it would start a nested
 Claude Code inside your shell.

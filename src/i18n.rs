@@ -361,26 +361,25 @@ impl Lang {
             ),
         }
     }
-    /// The session runs in a tmux session that no terminal shows, on a server other
-    /// than the one cck runs in.
+    /// The session runs in a tmux session that no terminal shows, and cck runs inside
+    /// tmux.
     pub fn tmux_elsewhere(self, cmd: &str, copied: bool) -> String {
         match (self, copied) {
             (Lang::Zh, true) => format!(
-                "会话在另一个 tmux 服务器里，没有终端在显示它；在 tmux 里接入会嵌套。\
+                "没有终端在显示会话所在的 tmux 会话；在 tmux 里接入会嵌套。\
                  命令已复制到剪贴板，请在 tmux 外运行：\n{cmd}"
             ),
             (Lang::Zh, false) => format!(
-                "会话在另一个 tmux 服务器里，没有终端在显示它；在 tmux 里接入会嵌套。\
+                "没有终端在显示会话所在的 tmux 会话；在 tmux 里接入会嵌套。\
                  请在 tmux 外运行：\n{cmd}"
             ),
             (Lang::En, true) => format!(
-                "The session runs in another tmux server that no terminal shows; attaching \
-                 from inside tmux would nest. The command is on the clipboard; run it outside \
-                 tmux:\n{cmd}"
+                "No terminal shows the tmux session it runs in, and attaching from inside \
+                 tmux would nest. The command is on the clipboard; run it outside tmux:\n{cmd}"
             ),
             (Lang::En, false) => format!(
-                "The session runs in another tmux server that no terminal shows; attaching \
-                 from inside tmux would nest. Run this outside tmux:\n{cmd}"
+                "No terminal shows the tmux session it runs in, and attaching from inside \
+                 tmux would nest. Run this outside tmux:\n{cmd}"
             ),
         }
     }
