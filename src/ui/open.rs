@@ -128,7 +128,8 @@ pub fn new_tab(launch: &Launch) -> Result<Opened> {
                 Some(d) => d.clone(),
                 None => std::env::current_dir()?,
             };
-            // The new window gets the tmux server's environment, not cck's.
+            // tmux builds the window's environment from its own and takes only
+            // `PATH` from cck: pass on which Claude config cck reads.
             let env: Vec<(&str, OsString)> = std::env::var_os("CLAUDE_CONFIG_DIR")
                 .filter(|v| !v.is_empty())
                 .map(|v| ("CLAUDE_CONFIG_DIR", v))
@@ -147,8 +148,8 @@ pub fn new_tab(launch: &Launch) -> Result<Opened> {
     })
 }
 
-/// `argv` with its program found on this process's `PATH`: the tmux server's `PATH`
-/// may be older than the shell cck was started from.
+/// `argv` with its program found on this process's `PATH`: the window runs the
+/// `claude` cck would run here, whatever its own shell does to `PATH`.
 fn with_program_path(argv: &[OsString]) -> Vec<OsString> {
     let mut argv = argv.to_vec();
     if let Some(first) = argv.first_mut()
