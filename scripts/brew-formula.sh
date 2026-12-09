@@ -2,6 +2,8 @@
 # Print the Homebrew formula for a published release, using the checksums the
 # release workflow uploaded. Usage: scripts/brew-formula.sh 0.1.6 > Formula/cck.rb
 # (in a checkout of YYRise/homebrew-tap).
+# The tap updates itself with a copy of this script (scripts/cck-formula.sh
+# there): change both together. This one is the manual fallback.
 set -eu
 
 version=${1:?usage: $0 VERSION}
