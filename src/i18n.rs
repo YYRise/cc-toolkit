@@ -193,6 +193,15 @@ impl Lang {
             ),
         }
     }
+    /// In the delete list when the favorites file cannot be read.
+    pub fn favorites_unknown(self, path: &str) -> String {
+        match self {
+            Lang::Zh => format!("注意：收藏文件读不了（{path}），收藏状态不明，所以要输入数量确认"),
+            Lang::En => format!(
+                "Note: the favorites file cannot be read ({path}); with favorites unknown, you are asked for the count"
+            ),
+        }
+    }
     pub fn favorites_save_failed(self, err: &str) -> String {
         match self {
             Lang::Zh => format!("收藏没有保存：{err}"),

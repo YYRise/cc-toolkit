@@ -185,7 +185,7 @@ For a session `<id>` of a project stored in `~/.claude/projects/<project>/`:
 
 Deletion cannot be undone. Your prompt history (`~/.claude/history.jsonl`) is not touched, as the confirmation reminds you.
 
-**Confirmation**: Ctrl-X lists what it is about to delete, then asks, e.g. `Delete 3 sessions (12M in all)? This cannot be undone [y/N]`. With 10 or more at once, or a favorite among them, `y` is not enough: type the count (e.g. `12`). Anything else, Enter included, cancels. Likewise, Ctrl-O lists the favorites and asks before unmarking two or more at once; the default is no.
+**Confirmation**: Ctrl-X lists what it is about to delete, then asks, e.g. `Delete 3 sessions (12M in all)? This cannot be undone [y/N]`. With 10 or more at once, a favorite among them, or a favorites file that cannot be read (then no one knows which are favorites), `y` is not enough: type the count (e.g. `12`). Anything else, Enter included, cancels. Likewise, Ctrl-O lists the favorites and asks before unmarking two or more at once; the default is no.
 
 **Leftovers** are what remains of a session whose transcript is gone (deleted by hand, or by Claude Code's own periodic cleanup) while the other paths above are still there. They cannot be resumed. Where to see them:
 

@@ -409,6 +409,9 @@ struct DeletePlan<'a> {
     leftovers: Vec<&'a LeftoverItem>,
     /// How many of `sessions` are favorites.
     favorites: usize,
+    /// The favorites file cannot be read: any session may be a favorite, so any
+    /// delete asks for the count.
+    favorites_unknown: bool,
     /// Bytes deleting all of it frees.
     size: u64,
     /// The number to type to confirm; `None` when `y` will do.
@@ -434,12 +437,14 @@ fn plan_delete<'a>(
     let size = sessions.iter().map(|s| s.total_size()).sum::<u64>()
         + leftovers.iter().map(|i| i.size()).sum::<u64>();
     let count = sessions.len() + leftovers.len();
-    let typed = (count >= TYPE_COUNT_FROM || favorites > 0).then_some(count);
+    let favorites_unknown = model.favorites.problem().is_some();
+    let typed = (count >= TYPE_COUNT_FROM || favorites > 0 || favorites_unknown).then_some(count);
     DeletePlan {
         sessions,
         running,
         leftovers: leftovers.to_vec(),
         favorites,
+        favorites_unknown,
         size,
         typed,
     }
@@ -499,6 +504,10 @@ fn confirm_and_delete_with(
     }
     if plan.favorites > 0 {
         println!("{}", l.deleting_favorites(plan.favorites));
+    }
+    if plan.favorites_unknown {
+        let path = project_label_of(&model.favorites.path().to_string_lossy());
+        println!("{}", l.favorites_unknown(&path));
     }
     if !plan.leftovers.is_empty() {
         println!("{}", l.will_delete_leftovers(plan.leftovers.len()));
@@ -895,6 +904,35 @@ mod confirm_tests {
         assert_eq!(plan.typed, Some(11));
         let running_only: Vec<&Session> = all.iter().copied().filter(|s| s.id == ids[11]).collect();
         assert!(plan_delete(&m, &running_only, &[]).is_empty());
+    }
+
+    /// When the favorites file cannot be read, no one knows which are favorites: every
+    /// delete asks for the count, and the list says why.
+    #[test]
+    fn an_unreadable_favorites_file_makes_it_the_count() {
+        let (dir, ids) = config(1);
+        let fav = dir.path().join("favorites.json");
+        // Marked, then the file got a trailing comma (a hand edit).
+        fs::write(
+            &fav,
+            format!(r#"{{"version":1,"sessions":["{}",]}}"#, ids[0]),
+        )
+        .unwrap();
+        let m = load(dir.path());
+        assert!(m.favorites.problem().is_some());
+        let picked = sessions(&m);
+        let plan = plan_delete(&m, &picked, &[]);
+        assert!(plan.favorites_unknown);
+        assert_eq!((plan.favorites, plan.typed), (0, Some(1)));
+
+        let out = confirm_and_delete_with(&m, &picked, &[], |_| Ok(Some("y".into())));
+        assert!(matches!(out.unwrap(), Outcome::Unchanged));
+        assert!(transcript(dir.path(), &ids[0]).exists());
+        let out = confirm_and_delete_with(&m, &picked, &[], |_| Ok(Some("1".into())));
+        assert!(matches!(out.unwrap(), Outcome::Deleted));
+        assert!(!transcript(dir.path(), &ids[0]).exists());
+        // The file is left as it was, to be fixed by hand.
+        assert!(fs::read_to_string(&fav).unwrap().contains(",]"));
     }
 
     #[test]
