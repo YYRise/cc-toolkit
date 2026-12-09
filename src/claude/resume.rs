@@ -48,12 +48,43 @@ pub fn plan(s: &Session, fallback_cwd: Option<&str>, fork: bool) -> Plan {
 }
 
 impl Plan {
+    /// The `claude` command this plan runs.
+    pub fn launch(&self) -> Launch {
+        Launch {
+            dir: self.dir.clone(),
+            argv: std::iter::once(claude_bin())
+                .chain(self.args.iter().map(OsString::from))
+                .collect(),
+        }
+    }
+
     /// The equivalent shell command, for copying.
     pub fn shell_command(&self) -> String {
-        let bin = claude_bin().to_string_lossy().into_owned();
-        let run = std::iter::once(bin.as_str())
-            .chain(self.args.iter().map(String::as_str))
-            .map(shell_quote)
+        self.launch().shell_command()
+    }
+
+    /// Replaces this process with `claude`. Only returns on failure.
+    pub fn exec(&self) -> io::Error {
+        self.launch().exec()
+    }
+}
+
+/// A command to run somewhere: here, or in a new tab or window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    /// Directory to run in; `None` keeps the current one.
+    pub dir: Option<PathBuf>,
+    /// The program, then its arguments.
+    pub argv: Vec<OsString>,
+}
+
+impl Launch {
+    /// The equivalent shell command (`cd <dir> && <program> <args>`), quoted.
+    pub fn shell_command(&self) -> String {
+        let run = self
+            .argv
+            .iter()
+            .map(|a| shell_quote(&a.to_string_lossy()))
             .collect::<Vec<_>>()
             .join(" ");
         match &self.dir {
@@ -62,10 +93,13 @@ impl Plan {
         }
     }
 
-    /// Replaces this process with `claude`. Only returns on failure.
+    /// Replaces this process with the command. Only returns on failure.
     pub fn exec(&self) -> io::Error {
-        let mut cmd = Command::new(claude_bin());
-        cmd.args(&self.args);
+        let Some((program, args)) = self.argv.split_first() else {
+            return io::Error::new(io::ErrorKind::InvalidInput, "nothing to run");
+        };
+        let mut cmd = Command::new(program);
+        cmd.args(args);
         if let Some(d) = &self.dir {
             cmd.current_dir(d).env("PWD", d);
         }
@@ -101,18 +135,22 @@ pub fn place(id: &str, regs: &[Registration], tty_of: impl Fn(i64) -> Option<Str
     }
 }
 
+/// `claude attach <job>`.
+pub fn attach_launch(job: &str) -> Launch {
+    Launch {
+        dir: None,
+        argv: vec![claude_bin(), "attach".into(), job.into()],
+    }
+}
+
 /// `claude attach <job>`, for running in a shell.
 pub fn attach_command(job: &str) -> String {
-    [claude_bin().to_string_lossy().as_ref(), "attach", job]
-        .map(shell_quote)
-        .join(" ")
+    attach_launch(job).shell_command()
 }
 
 /// Replaces this process with `claude attach <job>`. Only returns on failure.
 pub fn exec_attach(job: &str) -> io::Error {
-    let mut cmd = Command::new(claude_bin());
-    cmd.args(["attach", job]);
-    exec(cmd)
+    attach_launch(job).exec()
 }
 
 /// Replaces this process with `cmd`. Only returns on failure.
@@ -248,5 +286,42 @@ mod tests {
         let p = plan(&session(Some("/no/such/dir/cck")), None, false);
         assert_eq!(p.dir, None);
         assert_eq!(p.missing_dir.as_deref(), Some("/no/such/dir/cck"));
+    }
+
+    #[test]
+    fn launches_print_as_shell_commands() {
+        let l = Launch {
+            dir: Some("/Users/me/my app".into()),
+            argv: ["claude", "--resume", "0123abcd"]
+                .map(OsString::from)
+                .into(),
+        };
+        assert_eq!(
+            l.shell_command(),
+            "cd '/Users/me/my app' && claude --resume 0123abcd"
+        );
+        let l = Launch {
+            dir: None,
+            argv: [
+                "tmux",
+                "-S",
+                "/tmp/tmux-501/default",
+                "attach-session",
+                "-t",
+                "$1",
+            ]
+            .map(OsString::from)
+            .into(),
+        };
+        assert_eq!(
+            l.shell_command(),
+            "tmux -S /tmp/tmux-501/default attach-session -t '$1'"
+        );
+        let err = Launch {
+            dir: None,
+            argv: vec![],
+        }
+        .exec();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
     }
 }
