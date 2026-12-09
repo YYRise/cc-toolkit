@@ -28,6 +28,9 @@ fn cck(config: &Path, cwd: &Path) -> Command {
     cmd.args(["sessions", "--list"])
         .current_dir(cwd)
         .env("CLAUDE_CONFIG_DIR", config)
+        // The favorites file is under XDG_DATA_HOME: one in the temporary config keeps
+        // cck away from the real one.
+        .env("XDG_DATA_HOME", config.join("xdg-data"))
         .env("PWD", cwd)
         .env_remove("LC_ALL")
         .env_remove("LC_MESSAGES");
@@ -102,6 +105,25 @@ fn closed_pipe_does_not_panic() {
     let out = child.wait_with_output().unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(!stderr.contains("panicked"), "{stderr}");
+}
+
+/// cck reads favorites from the test's own directory, not the user's real file.
+#[test]
+fn tests_have_their_own_favorites() {
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd = cwd.path().canonicalize().unwrap();
+    let config = fixture(&cwd, 1);
+    let list = || {
+        let out = cck(config.path(), &cwd).output().unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert!(!list().contains('★'));
+    let file = config.path().join("xdg-data/cck/favorites.json");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let id = "00000000-0000-4000-8000-000000000000";
+    fs::write(&file, format!(r#"{{"version":1,"sessions":["{id}"]}}"#)).unwrap();
+    assert!(list().contains("★ title 0"), "{}", list());
 }
 
 #[test]
