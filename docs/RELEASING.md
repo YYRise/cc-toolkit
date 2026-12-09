@@ -12,7 +12,9 @@
 
 ## 每次发版
 
-1. 在 main 上改 `Cargo.toml` 的 `version`，跑一次 `cargo build`，让 `Cargo.lock` 跟着更新，然后一起提交。
+1. 在 main 上改两处版本号：`Cargo.toml` 的 `version`，以及插件 `plugin/.claude-plugin/plugin.json` 的 `version`，两处写成同一个版本。跑一次 `cargo build`，让 `Cargo.lock` 跟着更新，然后一起提交。
+
+   插件的版本号也要改：Claude Code 按版本号保存已安装的插件，版本号不变，已经装了插件的人可能拿不到新的说明和 hook。
 2. 推送 main，等 CI 通过。
 3. 打 tag 并推送：
 
@@ -21,7 +23,12 @@
    git push origin vX.Y.Z
    ```
 
-   `release.yml` 的 check 会核对两件事：tag 必须等于 `v` 加上 `Cargo.toml` 里的版本号；这个提交必须已经在 main 上。任何一条不满足都不会构建。
+   `release.yml` 的 check 会核对三件事：
+   - tag 必须等于 `v` 加上 `Cargo.toml` 里的版本号；
+   - 插件的版本号必须和 `Cargo.toml` 的相同；
+   - 这个提交必须已经在 main 上。
+
+   任何一条不满足都不会构建。
 4. 等 `release.yml` 跑完，Releases 页面会出现一个草稿，带 4 个压缩包和各自的 `.sha256`。草稿只有仓库协作者看得到：crates.io、Homebrew 和 `cargo binstall` 这时都还拿不到新版本。
 5. 打开草稿，改好发布说明，点 **Publish release**。
 6. `publish.yml` 把 crate 发到 crates.io。
