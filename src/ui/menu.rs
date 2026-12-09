@@ -60,15 +60,26 @@ pub fn run(model: &mut Model) -> Result<()> {
                 Err(msg) => eprintln!("{msg}"),
                 Ok(numbers) => {
                     let picked: Vec<&Session> = numbers.iter().map(|&n| view[n - 1].1).collect();
-                    match confirm_and_delete(model, &picked, &[])? {
-                        Outcome::Quit => return Ok(()),
-                        Outcome::Deleted => model.reload()?,
-                        Outcome::Unchanged => {}
+                    let outcome = confirm_and_delete(model, &picked, &[])?;
+                    if !after_delete(model, outcome)? {
+                        return Ok(());
                     }
                 }
             },
         }
     }
+}
+
+/// After a delete prompt: loads the list again whatever came of it, as the finder
+/// does. With nothing deleted it may still be out of date: a picked session is kept
+/// if it changed since it was listed or started running, and listed as it was, it
+/// would be kept again on every try. `false` to stop.
+fn after_delete(model: &mut Model, outcome: Outcome) -> Result<bool> {
+    if matches!(outcome, Outcome::Quit) {
+        return Ok(false);
+    }
+    model.reload()?;
+    Ok(true)
 }
 
 fn matches_filter(model: &Model, group: usize, s: &Session, filter: &str) -> bool {
@@ -166,5 +177,32 @@ mod tests {
         assert!(parse_selection("abc", 10).is_err());
         assert!(parse_selection("-3", 10).is_err());
         assert!(parse_selection(" ", 10).is_err());
+    }
+
+    /// A session written to after the menu listed it is kept when deleted; the list is
+    /// loaded again all the same, so picked again, it goes.
+    #[test]
+    fn the_list_is_loaded_again_after_every_delete_prompt() {
+        use super::super::confirm_and_delete_with;
+        use super::super::leftovers::tests::{S, config, model};
+        use std::io::Write;
+        let dir = config();
+        let mut m = model(dir.path(), false);
+        let path = m.find(S).unwrap().0.path.clone();
+        let mut transcript = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        writeln!(transcript, "{{}}").unwrap();
+        let yes = |_: &str| Ok::<_, anyhow::Error>(Some("y".to_string()));
+
+        let out = confirm_and_delete_with(&m, &[m.find(S).unwrap().0], &[], yes).unwrap();
+        assert!(matches!(out, Outcome::Unchanged));
+        assert!(path.exists());
+        assert!(after_delete(&mut m, out).unwrap());
+        let out = confirm_and_delete_with(&m, &[m.find(S).unwrap().0], &[], yes).unwrap();
+        assert!(matches!(out, Outcome::Deleted));
+        assert!(!path.exists());
+        assert!(!after_delete(&mut m, Outcome::Quit).unwrap());
     }
 }

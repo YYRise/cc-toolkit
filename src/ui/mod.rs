@@ -390,7 +390,8 @@ pub fn update_favorites(model: &Model, f: impl FnOnce(&mut Favorites) -> bool) -
 
 /// What happened after the user picked sessions to delete.
 pub enum Outcome {
-    /// Nothing was deleted (only running sessions picked, or the user said no).
+    /// Nothing was deleted: the user said no, or all that was picked was kept (it runs,
+    /// changed since it was listed, or is no longer a leftover).
     Unchanged,
     Deleted,
     /// stdin closed: stop the UI.
