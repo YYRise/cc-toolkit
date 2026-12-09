@@ -191,7 +191,7 @@ Deletion cannot be undone. Your prompt history (`~/.claude/history.jsonl`) is no
 
 - **In the finder, sorted by size (Ctrl-S)**: leftovers are mixed with the sessions by size and tagged *leftover*; sorted by time, the header only counts them.
   - The preview says why it is a leftover, lists every path that remains with its size, and shows its first prompt.
-  - Each is named by its first prompt in the prompt history, or *(no transcript)* when the history has none.
+  - Each is named by its first prompt in the prompt history, or *(no transcript)* when the history has none (only its first 64 MiB are read).
   - Each belongs to the project whose `projects/<project>/` directory holds its data, or else to the project the history names. Those of no known project only show with `-a`.
 - **`cck s -l`** lists them after the sessions.
 - **`cck s --json`** adds a `leftovers` array with each one's `id`, `project`, `dir`, `modified`, `size` and `parts`. Their first prompts are left out: the Claude Code plugin feeds this JSON to the model, and a leftover is often a session whose transcript was deleted on purpose. For the same reason `cck s -l` shows them only in a terminal: piped or redirected, each leftover is titled *(first prompt not shown: output is not a terminal)*.

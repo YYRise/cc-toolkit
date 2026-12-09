@@ -10,7 +10,7 @@ use super::delete::is_session_id;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
 /// What the history says about one session.
@@ -30,6 +30,14 @@ impl Recalled {
 
 /// Lines longer than this are skipped without being held in memory.
 const MAX_LINE: usize = 4 * 1024 * 1024;
+/// Bytes of the history read at most, from its start. The file only grows, by one
+/// line per prompt typed (a few hundred bytes, more with pasted text), so it can get
+/// big. A session's first prompt is its earliest line, and the leftovers are mostly of
+/// old sessions (Claude Code's cleanup takes transcripts after `cleanupPeriodDays`),
+/// so the start of the file is where they are. 64 MiB holds about a quarter of a
+/// million prompts and is scanned in about 0.1 s; a session not found by then gets no
+/// first prompt.
+const MAX_HISTORY: u64 = 64 * 1024 * 1024;
 /// Chars of a first prompt kept.
 const MAX_PROMPT: usize = 1000;
 
@@ -41,14 +49,21 @@ struct Entry {
     project: Option<String>,
 }
 
-/// What the history says about each of `ids`. Sessions it does not mention are
-/// missing from the map; a missing or unreadable file gives an empty map.
+/// What the history says about each of `ids`. Sessions it does not mention within
+/// its first [`MAX_HISTORY`] bytes are missing from the map; a missing or unreadable
+/// file gives an empty map.
 pub fn recall(config_dir: &Path, ids: &HashSet<String>) -> HashMap<String, Recalled> {
+    recall_at(&config_dir.join("history.jsonl"), ids, MAX_HISTORY)
+}
+
+/// [`recall`] from the file at `path`, reading at most its first `max_bytes`. A line
+/// cut there is not valid JSON, so it is skipped.
+fn recall_at(path: &Path, ids: &HashSet<String>, max_bytes: u64) -> HashMap<String, Recalled> {
     if ids.is_empty() {
         return HashMap::new();
     }
-    match File::open(config_dir.join("history.jsonl")) {
-        Ok(f) => recall_from(BufReader::with_capacity(256 * 1024, f), ids),
+    match File::open(path) {
+        Ok(f) => recall_from(BufReader::with_capacity(256 * 1024, f.take(max_bytes)), ids),
         Err(_) => HashMap::new(),
     }
 }
@@ -323,5 +338,47 @@ mod tests {
         // No file, or nothing asked: nothing found.
         assert!(recall(&dir.path().join("missing"), &ids(&[A])).is_empty());
         assert!(recall(dir.path(), &HashSet::new()).is_empty());
+    }
+
+    /// Only the start of the history is read: a session first seen past the limit has
+    /// no first prompt, and a line cut by the limit gives nothing.
+    #[test]
+    fn the_history_is_read_up_to_a_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.jsonl");
+        let a = line(A, "early", "/w/a");
+        let b = line(B, "cut off", "/w/b");
+        let text = a.clone() + &line(C, "other", "/w/c") + &b + &line(B, "late", "/w/b");
+        std::fs::write(&path, &text).unwrap();
+        let start_of_b = (text.len() - b.len() - line(B, "late", "/w/b").len()) as u64;
+
+        let found = recall_at(&path, &ids(&[A, B]), start_of_b + b.len() as u64 - 2);
+        assert_eq!(found[A].first_prompt.as_deref(), Some("early"));
+        assert!(!found.contains_key(B), "{found:?}");
+        let found = recall_at(&path, &ids(&[A, B]), a.len() as u64);
+        assert_eq!(found.len(), 1);
+        // Cut before its closing brace (the newline alone does not matter).
+        assert_eq!(recall_at(&path, &ids(&[A]), a.len() as u64 - 1).len(), 1);
+        assert!(recall_at(&path, &ids(&[A]), a.len() as u64 - 2).is_empty());
+        // With room for it all, the first prompt of B is the one cut off before.
+        let found = recall_at(&path, &ids(&[A, B]), MAX_HISTORY);
+        assert_eq!(found[B].first_prompt.as_deref(), Some("cut off"));
+    }
+
+    /// Reading stops once every session asked for has a first prompt and a project:
+    /// what comes after is never read.
+    #[test]
+    fn reading_stops_when_everything_is_found() {
+        struct Unreachable;
+        impl Read for Unreachable {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                panic!("read past what was needed");
+            }
+        }
+        let text = line(A, "/clear", "/w/a") + &line(B, "b", "/w/b") + &line(A, "a", "/w/a");
+        let reader = BufReader::with_capacity(16, text.as_bytes().chain(Unreachable));
+        let found = recall_from(reader, &ids(&[A, B]));
+        assert_eq!(found[A].first_prompt.as_deref(), Some("a"));
+        assert_eq!(found[B].first_prompt.as_deref(), Some("b"));
     }
 }
