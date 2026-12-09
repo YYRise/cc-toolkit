@@ -34,7 +34,7 @@ use unicode_width::UnicodeWidthStr;
 /// A project header line in `--all-projects` mode. It cannot be selected: Tab and
 /// Ctrl-A skip it, so skim's selection count is a count of sessions. skim draws such
 /// rows dimmed and, with the cursor on one, leaves the preview pane as it was. When
-/// the list starts with one, the cursor starts on the row below: see `LOAD_PAST_HEADER`.
+/// the list starts with one, the cursor goes to the row below: see `PAST_HEADER`.
 /// It matches no query: once something is typed the list is sessions only, and the
 /// cursor is always on one.
 struct HeaderRow {
@@ -390,12 +390,19 @@ const KEY_BINDS: [(&str, Act); 8] = [
 /// query, which skim had on Ctrl-A.
 const SKIM_BINDS: [&str; 2] = ["change:first", "ctrl-a:toggle-all"];
 
-/// Bound when the list starts with a project header. skim starts the cursor on the
-/// first row, and on a header Enter does nothing and the preview pane stays empty, so
-/// once the list has loaded the cursor moves down onto the first session. Not with a
-/// query, such as one kept from the last list: the first row is then the first match,
-/// and moving down would skip it.
-const LOAD_PAST_HEADER: &str = "load:if-query-empty(down)";
+/// Bound when the list starts with a project header. With nothing typed the cursor
+/// would sit on that header, where Enter does nothing and the preview pane stays as
+/// it was: at the start, and after the query is cleared, which puts the cursor on
+/// the first row (`change:first`). So each time a search is done (`result`, once the
+/// new list is drawn) with nothing typed, the cursor goes to the first row and one
+/// down, onto the first session. With a query nothing moves: headers are hidden
+/// then, the first row is the first match. A list scrolled through stays where it
+/// is: skim searches again only when the query or the items change.
+///
+/// skim reads `if-…(a+b)` as "if so a, else b", the rest after the first `+` going
+/// to the else branch: `if-query-empty(first+down)` would move down whenever a query
+/// is typed. Hence the inverse condition, with the chain as its else branch.
+const PAST_HEADER: &str = "result:if-query-not-empty(ignore+first+down)";
 
 /// Keys bound in a mode: sorting applies to the title list only. `header_first`: the
 /// list starts with a project header.
@@ -405,7 +412,7 @@ fn binds(content: bool, header_first: bool) -> Vec<String> {
         .filter(|(_, a)| !(content && *a == Act::Sort))
         .map(|(k, _)| format!("{k}:accept({k})"))
         .chain(SKIM_BINDS.iter().map(|b| b.to_string()))
-        .chain(header_first.then(|| LOAD_PAST_HEADER.to_string()))
+        .chain(header_first.then(|| PAST_HEADER.to_string()))
         .collect()
 }
 
@@ -1618,16 +1625,24 @@ mod tests {
     }
 
     #[test]
-    fn a_list_starting_with_a_header_starts_the_cursor_below_it() {
-        let down = Some(vec![Action::IfQueryEmpty("down".into(), None)]);
-        assert_eq!(bound(false, true, "load"), down);
-        // skim parses the branch only when it runs it: it must be a real action, one
-        // row down.
-        let chain = skim::binds::parse_action_chain("down").unwrap();
-        assert_eq!(chain, vec![Action::Down(1)]);
+    fn a_list_starting_with_a_header_puts_the_cursor_below_it() {
+        // With a query, `ignore`; with none, the chain after it.
+        let past = Action::IfQueryNotEmpty("ignore".into(), Some("first+down".into()));
+        assert_eq!(bound(false, true, "result"), Some(vec![past]));
+        // skim parses the branches only when it runs them: they must be real actions,
+        // nothing, then the first row and one down.
+        let chain = |s: &str| skim::binds::parse_action_chain(s).unwrap();
+        assert_eq!(chain("ignore"), vec![Action::Ignore]);
+        assert_eq!(chain("first+down"), vec![Action::First, Action::Down(1)]);
+        // What the plain form would have meant: down whenever a query is typed.
+        let plain = Action::IfQueryEmpty("first".into(), Some("down".into()));
+        assert_eq!(chain("if-query-empty(first+down)"), vec![plain]);
         for content in [false, true] {
-            assert_eq!(bound(content, false, "load"), None);
+            for event in ["result", "load"] {
+                assert_eq!(bound(content, false, event), None);
+            }
         }
+        assert_eq!(bound(false, true, "load"), None);
 
         let sessions = || {
             vec![
