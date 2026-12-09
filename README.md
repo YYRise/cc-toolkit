@@ -50,7 +50,7 @@ tar -xzf cck-*.tar.gz
 mv cck-*/cck ~/.local/bin/  # or /usr/local/bin
 ```
 
-**Shell completion** (optional): run the line for your shell, then open a new terminal. zsh needs `compinit` in `.zshrc` (frameworks such as oh-my-zsh run it); elvish and PowerShell: see `cck completions --help`.
+**Shell completion** (optional): run the line for your shell, then open a new terminal. zsh needs `compinit` in `.zshrc` (frameworks such as oh-my-zsh run it). `cck completions elvish` and `cck completions powershell` print scripts for those shells too; load one the way your shell loads completion scripts.
 
 ```sh
 echo 'eval "$(cck completions zsh)"' >> ~/.zshrc     # zsh
