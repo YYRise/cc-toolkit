@@ -514,17 +514,6 @@ impl Lang {
             Lang::En => format!("Deleted {n} session{}, freed {freed}", plural(n)),
         }
     }
-    pub fn will_clean_orphans(self, n: usize, size: &str) -> String {
-        match self {
-            Lang::Zh => {
-                format!("另有 {n} 个残留（{size}）一并清理：会话记录已不存在，且超过一天没有改动")
-            }
-            Lang::En => format!(
-                "Also cleaning {n} leftover{} ({size}): their transcripts are gone and nothing changed for a day",
-                plural(n)
-            ),
-        }
-    }
     pub fn orphans_report(self, n: usize, freed: &str) -> String {
         match self {
             Lang::Zh => format!("已清理 {n} 个残留，释放 {freed}"),
@@ -964,7 +953,7 @@ Keys of each screen: cck s --help, cck t --help",
           路径里含 shop-api 的所有会话，shop-api-v2 这样的项目也在内
           （词前加 ' 表示精确匹配）。确认删除前，先看清 Ctrl-X 列出的清单
   Ctrl-X  删除选中的会话，先列出清单并询问 [y/N]；运行中的会话不会被删；
-          记录已不存在的残留也会列出并一起清理
+          残留（对话记录已不存在的会话）只在选中时删除，不会顺带清理
           一次删 10 项及以上，或其中有收藏时，要输入数量确认，只按 y 不会删除
   Esc     退出",
             "Keys (fuzzy finder):
@@ -986,8 +975,8 @@ Keys of each screen: cck s --help, cck t --help",
           those of a project named shop-api-v2 too (a word starting with ' must
           match exactly). Before you confirm a delete, read the list Ctrl-X shows
   Ctrl-X  delete the selected sessions after listing them and asking [y/N];
-          running sessions are never deleted; leftovers of sessions whose
-          transcript is gone are listed and cleaned too
+          running sessions are never deleted; leftovers (sessions whose
+          transcript is gone) are deleted only when selected
           deleting 10 or more at once, or any favorite, asks for the count, not y
   Esc     quit",
         )

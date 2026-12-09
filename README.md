@@ -196,7 +196,7 @@ Deletion cannot be undone. Your prompt history (`~/.claude/history.jsonl`) is no
 - **`cck s -l`** lists them after the sessions.
 - **`cck s --json`** adds a `leftovers` array with each one's `id`, `project`, `dir`, `modified`, `size` and `parts`. Their first prompts are left out: the Claude Code plugin feeds this JSON to the model, and a leftover is often a session whose transcript was deleted on purpose.
 
-To delete leftovers, select them (Tab) and press Ctrl-X; the confirmation lists them in a section of their own. Deleting sessions still removes every other leftover with the same answer.
+To delete leftovers, select them (Tab, or Ctrl-A for every row shown) and press Ctrl-X; the confirmation lists them in a section of their own. Leftovers go only when selected: deleting a session removes its own paths above, never another session's leftovers.
 
 Running sessions are never leftovers, nor is anything changed within the last day (a session that has just started may not have written its transcript yet). Transcripts are looked for in symlinked project directories too, and if any project directory cannot be read, nothing counts as a leftover: a transcript may still be in there. Each leftover is looked up again right before deleting and goes whole: if any of the paths it was listed with no longer matches, all of them are kept.
 

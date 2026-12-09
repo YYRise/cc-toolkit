@@ -11,7 +11,7 @@
 //!
 //! Leftovers are the same per-session paths left behind after the transcript is gone
 //! (deleted by hand, or by Claude Code's own cleanup). They are listed by session
-//! ([`find_leftovers`]) and removed on request or together with a delete; see
+//! ([`find_leftovers`]) and removed only when asked for ([`delete_leftovers`]); see
 //! [`find_orphans`] for which paths count.
 
 use super::running::running_session_ids;

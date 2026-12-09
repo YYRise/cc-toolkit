@@ -9,9 +9,7 @@ pub mod report;
 pub mod tasks;
 pub mod theme;
 
-use crate::claude::delete::{
-    Leftover, delete_leftovers, delete_sessions, find_leftovers, is_session_id,
-};
+use crate::claude::delete::{Leftover, delete_leftovers, delete_sessions, is_session_id};
 use crate::claude::running::running_session_ids;
 use crate::claude::session::{self, Group, Scope, Session};
 use crate::claude::{cleanup_period_days, home_dir};
@@ -386,8 +384,8 @@ pub enum Outcome {
 /// Lists what was picked, asks for confirmation, deletes, prints a report.
 /// Running sessions are dropped up front; `delete_sessions` checks again right
 /// before deleting each one in case it was resumed meanwhile. Picked leftovers are
-/// listed too, and deleting sessions also cleans every other leftover, as it always
-/// has; each leftover is looked up again right before it goes.
+/// listed in a section of their own, and only they go: each is looked up again right
+/// before it goes.
 pub fn confirm_and_delete(
     model: &Model,
     picked: &[&Session],
@@ -400,10 +398,51 @@ pub fn confirm_and_delete(
 /// instead of `y`.
 const TYPE_COUNT_FROM: usize = 10;
 
-/// The number to type to delete `count` things, `favorites` of them favorites; `None`
-/// when `y` will do.
-fn count_to_type(count: usize, favorites: usize) -> Option<usize> {
-    (count >= TYPE_COUNT_FROM || favorites > 0).then_some(count)
+/// What a delete is about, worked out from the model before asking: nothing here
+/// reads the disk.
+#[derive(Debug)]
+struct DeletePlan<'a> {
+    /// Picked sessions that are not running.
+    sessions: Vec<&'a Session>,
+    /// Picked sessions that are running: never deleted.
+    running: Vec<&'a Session>,
+    leftovers: Vec<&'a LeftoverItem>,
+    /// How many of `sessions` are favorites.
+    favorites: usize,
+    /// Bytes deleting all of it frees.
+    size: u64,
+    /// The number to type to confirm; `None` when `y` will do.
+    typed: Option<usize>,
+}
+
+impl DeletePlan<'_> {
+    fn is_empty(&self) -> bool {
+        self.sessions.is_empty() && self.leftovers.is_empty()
+    }
+}
+
+/// Plans deleting `picked` and `leftovers`. Only these go: deleting a session takes its
+/// own data, never another session's leftovers.
+fn plan_delete<'a>(
+    model: &Model,
+    picked: &[&'a Session],
+    leftovers: &[&'a LeftoverItem],
+) -> DeletePlan<'a> {
+    let (running, sessions): (Vec<&Session>, Vec<&Session>) =
+        picked.iter().partition(|s| model.is_running(s));
+    let favorites = sessions.iter().filter(|s| model.is_favorite(s)).count();
+    let size = sessions.iter().map(|s| s.total_size()).sum::<u64>()
+        + leftovers.iter().map(|i| i.size()).sum::<u64>();
+    let count = sessions.len() + leftovers.len();
+    let typed = (count >= TYPE_COUNT_FROM || favorites > 0).then_some(count);
+    DeletePlan {
+        sessions,
+        running,
+        leftovers: leftovers.to_vec(),
+        favorites,
+        size,
+        typed,
+    }
 }
 
 /// Whether `answer` says yes. Without `typed`, `y` (or `yes`) does; with it, only that
@@ -434,26 +473,22 @@ fn confirm_and_delete_with(
     mut ask: impl FnMut(&str) -> Result<Option<String>>,
 ) -> Result<Outcome> {
     let l = lang();
-    let mut targets = Vec::new();
-    for s in picked {
-        if model.is_running(s) {
-            println!(
-                "{}",
-                l.skipped_running(&s.id[..8], &truncate(display_title(s), 50))
-            );
-        } else {
-            targets.push(*s);
-        }
+    let plan = plan_delete(model, picked, picked_leftovers);
+    for s in &plan.running {
+        println!(
+            "{}",
+            l.skipped_running(&s.id[..8], &truncate(display_title(s), 50))
+        );
     }
-    if targets.is_empty() && picked_leftovers.is_empty() {
+    if plan.is_empty() {
         return Ok(Outcome::Unchanged);
     }
 
     println!();
-    if !targets.is_empty() {
-        println!("{}", l.will_delete(targets.len()));
+    if !plan.sessions.is_empty() {
+        println!("{}", l.will_delete(plan.sessions.len()));
     }
-    for s in &targets {
+    for s in &plan.sessions {
         println!(
             "  {}  {}  {}{}",
             &s.id[..8],
@@ -462,14 +497,13 @@ fn confirm_and_delete_with(
             truncate(display_title(s), 56)
         );
     }
-    let favorite_count = targets.iter().filter(|s| model.is_favorite(s)).count();
-    if favorite_count > 0 {
-        println!("{}", l.deleting_favorites(favorite_count));
+    if plan.favorites > 0 {
+        println!("{}", l.deleting_favorites(plan.favorites));
     }
-    if !picked_leftovers.is_empty() {
-        println!("{}", l.will_delete_leftovers(picked_leftovers.len()));
+    if !plan.leftovers.is_empty() {
+        println!("{}", l.will_delete_leftovers(plan.leftovers.len()));
     }
-    for item in picked_leftovers {
+    for item in &plan.leftovers {
         println!(
             "  {}  {}  {}  {}{}",
             &item.id()[..8],
@@ -483,41 +517,25 @@ fn confirm_and_delete_with(
             }
         );
     }
-    let others: Vec<Leftover> = if targets.is_empty() {
-        Vec::new()
-    } else {
-        let picked_ids: HashSet<&str> = picked_leftovers.iter().map(|i| i.id()).collect();
-        find_leftovers(&model.config)
-            .into_iter()
-            .filter(|o| !picked_ids.contains(o.id.as_str()))
-            .collect()
-    };
-    if !others.is_empty() {
-        let size: u64 = others.iter().map(Leftover::size).sum();
-        println!("{}", l.will_clean_orphans(others.len(), &human_size(size)));
-    }
     let history = project_label_of(&model.config.join("history.jsonl").to_string_lossy());
     println!("{}", l.history_kept(&history));
-    let what = l.delete_what(targets.len(), picked_leftovers.len());
-    let size = targets.iter().map(|s| s.total_size()).sum::<u64>()
-        + picked_leftovers.iter().map(|i| i.size()).sum::<u64>();
-    let size = human_size(size);
-    let typed = count_to_type(targets.len() + picked_leftovers.len(), favorite_count);
-    let question = match typed {
+    let what = l.delete_what(plan.sessions.len(), plan.leftovers.len());
+    let size = human_size(plan.size);
+    let question = match plan.typed {
         Some(n) => l.confirm_delete_typed(&what, &size, n),
         None => l.confirm_delete(&what, &size),
     };
     let Some(answer) = ask(&question)? else {
         return Ok(Outcome::Quit);
     };
-    if !confirms(&answer, typed) {
+    if !confirms(&answer, plan.typed) {
         println!("{}", l.cancelled());
         return Ok(Outcome::Unchanged);
     }
 
     let mut changed = false;
-    if !targets.is_empty() {
-        let report = delete_sessions(&model.config, &targets);
+    if !plan.sessions.is_empty() {
+        let report = delete_sessions(&model.config, &plan.sessions);
         for id in &report.skipped_running {
             println!("{}", l.became_running(&id[..8]));
         }
@@ -528,16 +546,15 @@ fn confirm_and_delete_with(
             "{}",
             l.deleted_report(report.deleted.len(), &human_size(report.freed_bytes))
         );
-        if favorite_count > 0
+        if plan.favorites > 0
             && let Err(e) = update_favorites(model, |fav| fav.remove(&report.deleted))
         {
             eprintln!("{}", l.favorites_save_failed(&format!("{e:#}")));
         }
         changed |= !report.deleted.is_empty();
     }
-    let mut leftovers: Vec<&Leftover> = picked_leftovers.iter().map(|i| &i.leftover).collect();
-    leftovers.extend(&others);
-    if !leftovers.is_empty() {
+    if !plan.leftovers.is_empty() {
+        let leftovers: Vec<&Leftover> = plan.leftovers.iter().map(|i| &i.leftover).collect();
         let cleaned = delete_leftovers(&model.config, &leftovers);
         for id in &cleaned.skipped {
             println!("{}", l.leftover_skipped(id));
@@ -829,9 +846,72 @@ mod confirm_tests {
         for no in ["y", "yes", "", "11", "012", "+12", "12 y", "1 2", "１１"] {
             assert!(!confirms(no, Some(12)), "{no:?}");
         }
-        assert_eq!(count_to_type(9, 0), None);
-        assert_eq!(count_to_type(10, 0), Some(10));
-        assert_eq!(count_to_type(1, 1), Some(1));
+    }
+
+    /// What goes, how much it frees, and when `y` is not enough: worked out without
+    /// touching the disk.
+    #[test]
+    fn the_plan_says_what_goes_and_what_to_type() {
+        let (dir, ids) = config(12);
+        let fav = dir.path().join("favorites.json");
+        mark(&fav, &ids[..1]);
+        let mut m = load(dir.path());
+        m.running.insert(ids[11].clone());
+        let all = sessions(&m);
+        let size = |v: &[&Session]| v.iter().map(|s| s.total_size()).sum::<u64>();
+
+        // Nine idle sessions, none a favorite: `y` will do.
+        let nine: Vec<&Session> = all
+            .iter()
+            .copied()
+            .filter(|s| s.id != ids[0] && s.id != ids[11])
+            .take(9)
+            .collect();
+        let plan = plan_delete(&m, &nine, &[]);
+        assert_eq!(plan.sessions.len(), 9);
+        assert!(plan.running.is_empty());
+        assert_eq!(
+            (plan.favorites, plan.size, plan.typed),
+            (0, size(&nine), None)
+        );
+        // A tenth makes it the count.
+        let ten: Vec<&Session> = all
+            .iter()
+            .copied()
+            .filter(|s| s.id != ids[0] && s.id != ids[11])
+            .take(10)
+            .collect();
+        assert_eq!(plan_delete(&m, &ten, &[]).typed, Some(10));
+        // One favorite alone: its count.
+        let favorite: Vec<&Session> = all.iter().copied().filter(|s| s.id == ids[0]).collect();
+        let plan = plan_delete(&m, &favorite, &[]);
+        assert_eq!((plan.favorites, plan.typed), (1, Some(1)));
+        // A running session is set apart and counts for nothing.
+        let plan = plan_delete(&m, &all, &[]);
+        assert_eq!(plan.running.len(), 1);
+        assert_eq!(plan.running[0].id, ids[11]);
+        assert_eq!(plan.sessions.len(), 11);
+        assert_eq!(plan.size, size(&plan.sessions));
+        assert_eq!(plan.typed, Some(11));
+        let running_only: Vec<&Session> = all.iter().copied().filter(|s| s.id == ids[11]).collect();
+        assert!(plan_delete(&m, &running_only, &[]).is_empty());
+    }
+
+    #[test]
+    fn leftovers_count_toward_the_plan() {
+        let dir = fixture::config();
+        let m = fixture::model(dir.path(), true);
+        let leftovers: Vec<&LeftoverItem> = m.leftovers.iter().collect();
+        let plan = plan_delete(&m, &[], &leftovers);
+        assert!(plan.sessions.is_empty() && !plan.is_empty());
+        assert_eq!(plan.size, m.leftover_bytes());
+        assert_eq!(plan.typed, None);
+        let mut many = leftovers.clone();
+        while many.len() < TYPE_COUNT_FROM {
+            many.extend(leftovers.iter().copied());
+        }
+        many.truncate(TYPE_COUNT_FROM);
+        assert_eq!(plan_delete(&m, &[], &many).typed, Some(TYPE_COUNT_FROM));
     }
 
     #[test]
@@ -943,18 +1023,34 @@ mod confirm_tests {
         assert_eq!(fs::read(c.join("history.jsonl")).unwrap(), history);
     }
 
-    /// As before: deleting sessions also cleans every leftover, with the same answer.
+    /// Deleting a session takes its own data only: leftovers stay until picked, in
+    /// this project or any other, and the question counts only what was picked.
     #[test]
-    fn deleting_a_session_cleans_the_leftovers_too() {
+    fn deleting_a_session_leaves_the_leftovers_alone() {
+        let l = lang();
         let dir = fixture::config();
         let c = dir.path();
         let history = fs::read(c.join("history.jsonl")).unwrap();
+        // Many leftovers of other projects, not in this project's list.
+        for i in 0..12 {
+            let id = format!("dddddddd-0000-4000-8000-{i:012x}");
+            fixture::old_dir(&c.join("file-history").join(id), 1 << 10);
+        }
+        let before = crate::claude::delete::find_leftovers(c);
+        assert_eq!(before.len(), 15);
         let m = fixture::model(c, false);
         assert_eq!(m.leftovers.len(), 1, "only one in this project");
-        let out = confirm_and_delete_with(&m, &sessions(&m), &[], |_| Ok(Some("y".into())));
+        let picked = sessions(&m);
+        let size = human_size(picked[0].total_size());
+        let mut asked = Vec::new();
+        let out = confirm_and_delete_with(&m, &picked, &[], |q| {
+            asked.push(q.to_string());
+            Ok(Some("y".into()))
+        });
         assert!(matches!(out.unwrap(), Outcome::Deleted));
-        assert!(!sessions(&m)[0].path.exists());
-        assert!(crate::claude::delete::find_leftovers(c).is_empty());
+        assert_eq!(asked, [l.confirm_delete(&l.delete_what(1, 0), &size)]);
+        assert!(!picked[0].path.exists());
+        assert_eq!(crate::claude::delete::find_leftovers(c), before);
         assert_eq!(fs::read(c.join("history.jsonl")).unwrap(), history);
     }
 
@@ -978,7 +1074,8 @@ mod confirm_tests {
         let fav = dir.path().join("favorites.json");
         let m = Model::load_test(c.clone(), "/w/app".into(), true, &fav).unwrap();
         assert!(m.find(live).is_some());
-        assert!(find_leftovers(&c).iter().all(|l| l.id != live));
+        let leftovers = crate::claude::delete::find_leftovers(&c);
+        assert!(leftovers.iter().all(|l| l.id != live));
 
         let picked = [m.find(other).unwrap().0];
         let out = confirm_and_delete_with(&m, &picked, &[], |_| Ok(Some("y".into())));
