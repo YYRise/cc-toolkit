@@ -6,8 +6,8 @@
 //!
 //! Safety rules: the id must be a lowercase UUID (so no path can be built from an
 //! unexpected name), the transcript must sit directly in `<config>/projects/<p>/`,
-//! running sessions are re-checked right before deleting, and symlinks are removed
-//! as links, never followed.
+//! running sessions are re-checked right before each session is deleted, and symlinks
+//! are removed as links, never followed.
 //!
 //! Orphans are the same per-session paths left behind after the transcript is gone
 //! (deleted by hand, or by Claude Code's own cleanup). They are offered for removal
@@ -54,12 +54,24 @@ pub struct Report {
     pub freed_bytes: u64,
 }
 
-/// Deletes the given sessions, skipping any that are running at this moment.
+/// Deletes the given sessions, skipping any that are running at this moment. Running
+/// sessions are looked up again for every session, right before it goes: a long list
+/// gives time to resume one of its sessions after the list was confirmed.
 pub fn delete_sessions(config_dir: &Path, sessions: &[&Session]) -> Report {
-    let running = running_session_ids(config_dir);
+    delete_sessions_with(config_dir, sessions, |id| {
+        running_session_ids(config_dir).contains(id)
+    })
+}
+
+/// [`delete_sessions`] with `running` asked about each session just before deleting it.
+fn delete_sessions_with(
+    config_dir: &Path,
+    sessions: &[&Session],
+    running: impl Fn(&str) -> bool,
+) -> Report {
     let mut report = Report::default();
     for s in sessions {
-        if running.contains(&s.id) {
+        if running(&s.id) {
             report.skipped_running.push(s.id.clone());
             continue;
         }
@@ -466,5 +478,32 @@ mod tests {
         let report = delete_sessions(c, &[&session(c, ID)]);
         assert_eq!(report.skipped_running, vec![ID.to_string()]);
         assert!(c.join(format!("projects/-p/{ID}.jsonl")).exists());
+    }
+
+    /// A session resumed while the ones before it are being deleted is kept: running
+    /// sessions are looked up for each session, not once for the whole list.
+    #[test]
+    fn running_is_checked_again_for_each_session() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path();
+        let first = "aaaaaaaa-0000-4000-8000-000000000001";
+        let second = "aaaaaaaa-0000-4000-8000-000000000002";
+        fs::create_dir_all(c.join("projects/-p")).unwrap();
+        for id in [first, second] {
+            fs::write(c.join(format!("projects/-p/{id}.jsonl")), "x").unwrap();
+        }
+        let (a, b) = (session(c, first), session(c, second));
+        // `second` starts running once `first` is gone, i.e. after a check made up
+        // front would have found it idle.
+        let first_gone = || !c.join(format!("projects/-p/{first}.jsonl")).exists();
+        let asked = std::cell::RefCell::new(Vec::new());
+        let report = delete_sessions_with(c, &[&a, &b], |id| {
+            asked.borrow_mut().push(id.to_string());
+            id == second && first_gone()
+        });
+        assert_eq!(report.deleted, vec![first.to_string()]);
+        assert_eq!(report.skipped_running, vec![second.to_string()]);
+        assert!(c.join(format!("projects/-p/{second}.jsonl")).exists());
+        assert_eq!(*asked.borrow(), [first, second]);
     }
 }
