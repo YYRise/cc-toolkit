@@ -37,6 +37,12 @@ brew install yyrise/tap/cck
 cargo install --locked cck
 ```
 
+**cargo-binstall** (downloads the prebuilt binary below instead of compiling):
+
+```sh
+cargo binstall cck
+```
+
 **Prebuilt binary** (macOS / Linux, x86_64 / arm64): download the archive for your platform from [Releases](https://github.com/YYRise/cc-toolkit/releases), then put `cck` on your `PATH`:
 
 ```sh

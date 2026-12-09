@@ -37,6 +37,12 @@ brew install yyrise/tap/cck
 cargo install --locked cck
 ```
 
+**cargo-binstall**（下载下面的预编译二进制，不用编译）：
+
+```sh
+cargo binstall cck
+```
+
 **预编译二进制**（macOS / Linux，x86_64 / arm64）：从 [Releases](https://github.com/YYRise/cc-toolkit/releases) 下载对应平台的压缩包，然后把 `cck` 放到 `PATH` 里：
 
 ```sh
