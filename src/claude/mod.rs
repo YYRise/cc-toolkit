@@ -10,6 +10,9 @@ pub mod resume;
 pub mod running;
 pub mod session;
 pub mod shells;
+pub mod terminal;
+pub mod terminal_app;
+pub mod tmux;
 
 use std::path::{Path, PathBuf};
 

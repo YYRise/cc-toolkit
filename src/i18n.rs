@@ -311,24 +311,77 @@ impl Lang {
             ),
         }
     }
-    pub fn switched_to_tab(self) -> &'static str {
-        self.pick(
-            "会话正在运行，已切换到它所在的 iTerm 标签",
-            "The session is running; switched to its iTerm tab",
-        )
+    /// `place`: [`Lang::iterm_tab`], [`Lang::terminal_tab`] or [`Lang::tmux_pane`].
+    pub fn switched_to(self, place: &str) -> String {
+        match self {
+            Lang::Zh => format!("会话正在运行，已切换到它所在的 {place}"),
+            Lang::En => format!("The session is running; switched to its {place}"),
+        }
+    }
+    pub fn iterm_tab(self) -> &'static str {
+        self.pick("iTerm 标签", "iTerm tab")
+    }
+    pub fn terminal_tab(self) -> &'static str {
+        self.pick("Terminal 标签", "Terminal tab")
+    }
+    pub fn tmux_pane(self, session: &str, window: &str) -> String {
+        match self {
+            Lang::Zh => format!("tmux 窗格（会话 {session} · 窗口 {window}）"),
+            Lang::En => format!("tmux pane (session {session}, window {window})"),
+        }
+    }
+    pub fn tmux_window(self) -> &'static str {
+        self.pick("tmux 窗口", "tmux window")
     }
     pub fn running_unreachable(self, pid: i64, tty: Option<&str>) -> String {
         match (self, tty) {
             (Lang::Zh, Some(t)) => {
-                format!("会话正在运行（pid {pid}，终端 {t}），但没有找到它所在的 iTerm 标签")
+                format!("会话正在运行（pid {pid}，终端 {t}），但没有找到它所在的标签或 tmux 窗格")
             }
             (Lang::Zh, None) => format!("会话正在运行（pid {pid}），但没有找到它的终端"),
-            (Lang::En, Some(t)) => {
-                format!("The session is running (pid {pid}, terminal {t}), but no iTerm tab has it")
-            }
+            (Lang::En, Some(t)) => format!(
+                "The session is running (pid {pid}, terminal {t}), but no tab or tmux pane has it"
+            ),
             (Lang::En, None) => {
                 format!("The session is running (pid {pid}), but its terminal was not found")
             }
+        }
+    }
+    /// The session runs in tmux, in a server whose socket cck did not find.
+    pub fn tmux_lost(self, pid: i64, tty: Option<&str>) -> String {
+        let t = tty.unwrap_or("?");
+        match self {
+            Lang::Zh => format!(
+                "会话在 tmux 里运行（pid {pid}，终端 {t}），但连不上它所在的 tmux 服务器\
+                 （可能用 -S 把 socket 放在了别处）"
+            ),
+            Lang::En => format!(
+                "The session runs in tmux (pid {pid}, terminal {t}), but cck cannot reach its \
+                 tmux server (perhaps one started with -S and a socket elsewhere)"
+            ),
+        }
+    }
+    /// The session runs in a tmux session that no terminal shows, on a server other
+    /// than the one cck runs in.
+    pub fn tmux_elsewhere(self, cmd: &str, copied: bool) -> String {
+        match (self, copied) {
+            (Lang::Zh, true) => format!(
+                "会话在另一个 tmux 服务器里，没有终端在显示它；在 tmux 里接入会嵌套。\
+                 命令已复制到剪贴板，请在 tmux 外运行：\n{cmd}"
+            ),
+            (Lang::Zh, false) => format!(
+                "会话在另一个 tmux 服务器里，没有终端在显示它；在 tmux 里接入会嵌套。\
+                 请在 tmux 外运行：\n{cmd}"
+            ),
+            (Lang::En, true) => format!(
+                "The session runs in another tmux server that no terminal shows; attaching \
+                 from inside tmux would nest. The command is on the clipboard; run it outside \
+                 tmux:\n{cmd}"
+            ),
+            (Lang::En, false) => format!(
+                "The session runs in another tmux server that no terminal shows; attaching \
+                 from inside tmux would nest. Run this outside tmux:\n{cmd}"
+            ),
         }
     }
     pub fn resume_anyway_prompt(self) -> &'static str {
@@ -343,28 +396,42 @@ impl Lang {
             Lang::En => format!("The session runs in the background; attaching: {cmd}"),
         }
     }
-    pub fn opened_tab(self, cmd: &str) -> String {
+    pub fn attaching_tmux(self, cmd: &str) -> String {
         match self {
-            Lang::Zh => format!("已在新的 iTerm 标签中运行：{cmd}"),
-            Lang::En => format!("Running in a new iTerm tab: {cmd}"),
+            Lang::Zh => format!("会话在 tmux 里运行，没有终端在显示它，接入：{cmd}"),
+            Lang::En => {
+                format!("The session runs in tmux and no terminal shows it; attaching: {cmd}")
+            }
         }
     }
-    pub fn no_iterm(self, cmd: &str, copied: bool) -> String {
+    /// `place`: [`Lang::iterm_tab`] or [`Lang::tmux_window`].
+    pub fn opened_in(self, place: &str, cmd: &str) -> String {
+        match self {
+            Lang::Zh => format!("已在新的 {place}中运行：{cmd}"),
+            Lang::En => format!("Running in a new {place}: {cmd}"),
+        }
+    }
+    pub fn no_new_tab(self, cmd: &str, copied: bool) -> String {
         match (self, copied) {
             (Lang::Zh, true) => {
-                format!("不在 iTerm 中，没法打开新标签。命令已复制到剪贴板：\n{cmd}")
+                format!("不在 iTerm 或 tmux 中，没法打开新标签。命令已复制到剪贴板：\n{cmd}")
             }
-            (Lang::Zh, false) => format!("不在 iTerm 中，没法打开新标签。命令如下：\n{cmd}"),
-            (Lang::En, true) => {
-                format!("Not in iTerm, so no new tab. The command is on the clipboard:\n{cmd}")
+            (Lang::Zh, false) => {
+                format!("不在 iTerm 或 tmux 中，没法打开新标签。命令如下：\n{cmd}")
             }
-            (Lang::En, false) => format!("Not in iTerm, so no new tab. The command:\n{cmd}"),
+            (Lang::En, true) => format!(
+                "Not in iTerm or tmux, so no new tab. The command is on the clipboard:\n{cmd}"
+            ),
+            (Lang::En, false) => {
+                format!("Not in iTerm or tmux, so no new tab. The command:\n{cmd}")
+            }
         }
     }
-    pub fn iterm_failed(self, err: &str) -> String {
+    /// `app`: iTerm, Terminal or tmux.
+    pub fn control_failed(self, app: &str, err: &str) -> String {
         match self {
-            Lang::Zh => format!("操作 iTerm 失败：{err}"),
-            Lang::En => format!("Could not control iTerm: {err}"),
+            Lang::Zh => format!("操作 {app} 失败：{err}"),
+            Lang::En => format!("Could not control {app}: {err}"),
         }
     }
     /// For `--open` from Claude Code, when the session belongs to the current directory.
@@ -960,14 +1027,14 @@ impl Lang {
             "常用:
   cck s              当前目录所属项目的会话
   cck s -a           所有项目的会话（Ctrl-O 收藏，Ctrl-S 按大小排序）
-  cck s --open <ID>  进入会话：运行中的切到它的 iTerm 标签，否则在新标签恢复
+  cck s --open <ID>  进入会话：运行中的切到它所在的标签或 tmux 窗格，否则在新标签恢复
   cck t              后台会话和后台命令
 
 各界面的按键说明: cck s --help、cck t --help",
             "Examples:
   cck s              sessions of the project in the current directory
   cck s -a           sessions of every project (Ctrl-O favorite, Ctrl-S sort by size)
-  cck s --open <ID>  go to a session: its iTerm tab if running, else a new tab
+  cck s --open <ID>  go to a session: its tab or tmux pane if running, else a new tab
   cck t              background sessions and commands
 
 Keys of each screen: cck s --help, cck t --help",
@@ -977,9 +1044,10 @@ Keys of each screen: cck s --help, cck t --help",
     pub fn help_sessions_keys(self) -> &'static str {
         self.pick(
             "按键（模糊搜索界面）:
-  Enter   恢复光标所在的会话（在会话原来的目录里）；会话正在运行时，
-          切换到它所在的 iTerm 标签，后台会话则接入（claude attach）
-  Ctrl-V  在新的 iTerm 标签中打开，列表保留（Option 键设为 Esc+ 时也可用 Alt-Enter）
+  Enter   恢复光标所在的会话（在会话原来的目录里）；会话正在运行时，切换到它
+          所在的 tmux 窗格或 iTerm / Terminal 标签，后台会话则接入（claude attach）
+  Ctrl-V  在新的 iTerm 标签中打开（在 tmux 里是新窗口），列表保留
+          （Option 键设为 Esc+ 时也可用 Alt-Enter）
   Ctrl-F  分叉恢复：新的会话 ID，原会话不变
   Ctrl-Y  复制恢复命令
   Ctrl-T  切换搜标题 / 搜对话内容
@@ -998,9 +1066,10 @@ Keys of each screen: cck s --help, cck t --help",
   Esc     退出",
             "Keys (fuzzy finder):
   Enter   resume the highlighted session (in its own directory); if it is running,
-          switch to its iTerm tab, or attach to it if it runs in the background
-  Ctrl-V  open it in a new iTerm tab and keep the list (also Alt-Enter when the
-          Option key sends Esc+)
+          switch to its tmux pane or iTerm / Terminal tab, or attach to it if it
+          runs in the background
+  Ctrl-V  open it in a new iTerm tab (a new window inside tmux) and keep the list
+          (also Alt-Enter when the Option key sends Esc+)
   Ctrl-F  fork: resume under a new session ID, the original stays unchanged
   Ctrl-Y  copy the resume command
   Ctrl-T  switch between searching titles and message text
@@ -1096,12 +1165,14 @@ e.g. cck --lang zh completions zsh.",
     pub fn help_open(self) -> &'static str {
         self.pick(
             "进入会话（可只给 ID 开头几位），供 Claude Code 等无法用界面的场合：\n\
-             正在运行的切到它的 iTerm 标签；否则在新标签恢复；\n\
+             正在运行的切到它所在的 tmux 窗格或 iTerm / Terminal 标签；\n\
+             否则在新标签（tmux 里是新窗口）恢复；\n\
              在 Claude Code 里且会话属于当前目录时，给出 /resume 命令",
             "Go to a session (an ID prefix is enough), for places like Claude Code where\n\
-             the finder cannot run: switch to its iTerm tab if it is running, otherwise\n\
-             resume it in a new tab; from Claude Code, for a session of the current\n\
-             directory, print the /resume command instead",
+             the finder cannot run: switch to its tmux pane or iTerm / Terminal tab if it\n\
+             is running, otherwise resume it in a new tab (a new window inside tmux); from\n\
+             Claude Code, for a session of the current directory, print the /resume\n\
+             command instead",
         )
     }
     pub fn help_search(self) -> &'static str {

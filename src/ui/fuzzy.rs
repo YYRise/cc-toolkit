@@ -3,7 +3,7 @@
 //! to sort by time or size, preview pane on the right.
 
 use super::leftovers::LeftoverItem;
-use super::open::{self, Went};
+use super::open::{self, Reach, Went};
 use super::theme::{self, Seg};
 use super::{
     Heading, Marked, Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset,
@@ -552,14 +552,17 @@ pub fn run(model: &mut Model) -> Result<()> {
                 if act == Act::Resume {
                     match open::place_of(model, &s.id) {
                         Place::Running { pid, tty } => {
-                            match open::focus(tty.as_deref()) {
-                                Ok(true) => {
-                                    println!("{}", l.switched_to_tab());
+                            match open::reach(pid, tty.as_deref()) {
+                                Ok(Reach::There(m)) => {
+                                    println!("{m}");
                                     return Ok(());
                                 }
-                                Ok(false) => {
-                                    eprintln!("{}", l.running_unreachable(pid, tty.as_deref()))
+                                Ok(Reach::Attach(tmux)) => {
+                                    eprintln!("{}", l.attaching_tmux(&tmux.shell_command()));
+                                    let err = tmux.exec();
+                                    bail!("{}", l.exec_failed("tmux", &err.to_string()));
                                 }
+                                Ok(Reach::Nowhere(m)) => eprintln!("{m}"),
                                 Err(e) => eprintln!("{e:#}"),
                             }
                             match prompt(l.resume_anyway_prompt())? {
