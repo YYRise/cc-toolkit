@@ -4,7 +4,7 @@
 
 `cck` 是给 Claude Code 用户的小工具集：
 
-- `cck sessions` 用来浏览、搜索、恢复和删除 `/resume` 里列出的本地对话，可以跨所有项目，也能搜到每条消息的内容。删除对话这件事，Claude Code 自己没有提供命令。
+- `cck sessions` 用来浏览、搜索、恢复和删除 `/resume` 里列出的本地对话，可以跨所有项目，也能搜到每条消息的内容。Claude Code 自己的 `/resume` 不能删除对话，`claude purge` 则是按整个项目删。
 - `cck tasks` 列出 Claude Code 在后台跑着的东西：后台会话（`claude --bg`），以及会话里启动的后台命令（dev server、watch 之类），可以进入、停止或移除。
 
 ![cck sessions：按项目分组浏览会话，按标题筛选，搜索消息内容，按大小排序](docs/images/demo-zh.gif)
