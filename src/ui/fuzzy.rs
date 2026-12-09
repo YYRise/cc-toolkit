@@ -27,7 +27,9 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 use unicode_width::UnicodeWidthChar;
 
-/// A project header line in `--all-projects` mode. Selecting it does nothing.
+/// A project header line in `--all-projects` mode. It cannot be selected: Tab and
+/// Ctrl-A skip it, so skim's selection count is a count of sessions. skim draws such
+/// rows dimmed and, with the cursor on one, leaves the preview pane as it was.
 struct HeaderRow {
     /// Searched text: project label and session count.
     text: String,
@@ -52,6 +54,10 @@ impl SkimItem for HeaderRow {
 
     fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
         ItemPreview::Text(lang().preview_group_row().to_string())
+    }
+
+    fn disabled(&self) -> bool {
+        true
     }
 }
 
@@ -1117,6 +1123,18 @@ mod tests {
         for content in [false, true] {
             assert_eq!(bound(content, "change"), Some(vec![Action::First]));
         }
+    }
+
+    #[test]
+    fn project_headers_cannot_be_selected() {
+        let header = HeaderRow {
+            text: "~/code/shop-api  3 sessions".into(),
+            label: "~/code/shop-api".into(),
+            count: "3 sessions".into(),
+            color: true,
+        };
+        // skim's Tab, toggle-all and select-all skip disabled rows.
+        assert!(header.disabled());
     }
 
     #[test]
