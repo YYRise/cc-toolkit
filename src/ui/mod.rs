@@ -470,6 +470,63 @@ fn confirms(answer: &str, typed: Option<usize>) -> bool {
     }
 }
 
+/// The list shown before asking: what goes, and notes on favorites. With
+/// `--all-projects` each line ends with its project, since sessions of different
+/// projects may share a title.
+fn plan_lines(model: &Model, plan: &DeletePlan) -> Vec<String> {
+    let l = lang();
+    let project = |label: &str| {
+        if model.all {
+            format!("  · {label}")
+        } else {
+            String::new()
+        }
+    };
+    let mut lines = Vec::new();
+    if !plan.sessions.is_empty() {
+        lines.push(l.will_delete(plan.sessions.len()));
+    }
+    for s in &plan.sessions {
+        let label = model
+            .find(&s.id)
+            .map_or_else(|| s.project_dir.clone(), |(_, g)| project_label(g));
+        lines.push(format!(
+            "  {}  {}  {}{}{}",
+            &s.id[..8],
+            short_time(s.modified),
+            if model.is_favorite(s) { "★ " } else { "" },
+            truncate(display_title(s), 56),
+            project(&label)
+        ));
+    }
+    if plan.favorites > 0 {
+        lines.push(l.deleting_favorites(plan.favorites));
+    }
+    if plan.favorites_unknown {
+        let path = project_label_of(&model.favorites.path().to_string_lossy());
+        lines.push(l.favorites_unknown(&path));
+    }
+    if !plan.leftovers.is_empty() {
+        lines.push(l.will_delete_leftovers(plan.leftovers.len()));
+    }
+    for item in &plan.leftovers {
+        lines.push(format!(
+            "  {}  {}  {}  {}{}{}",
+            &item.id()[..8],
+            short_time(item.modified()),
+            pad_left(&human_size(item.size()), 6),
+            truncate(item.title(), 48),
+            if item.first_prompt.is_some() {
+                l.recalled_mark()
+            } else {
+                ""
+            },
+            project(item.project_label())
+        ));
+    }
+    lines
+}
+
 /// [`confirm_and_delete`], asking with `ask`.
 fn confirm_and_delete_with(
     model: &Model,
@@ -490,41 +547,8 @@ fn confirm_and_delete_with(
     }
 
     println!();
-    if !plan.sessions.is_empty() {
-        println!("{}", l.will_delete(plan.sessions.len()));
-    }
-    for s in &plan.sessions {
-        println!(
-            "  {}  {}  {}{}",
-            &s.id[..8],
-            short_time(s.modified),
-            if model.is_favorite(s) { "★ " } else { "" },
-            truncate(display_title(s), 56)
-        );
-    }
-    if plan.favorites > 0 {
-        println!("{}", l.deleting_favorites(plan.favorites));
-    }
-    if plan.favorites_unknown {
-        let path = project_label_of(&model.favorites.path().to_string_lossy());
-        println!("{}", l.favorites_unknown(&path));
-    }
-    if !plan.leftovers.is_empty() {
-        println!("{}", l.will_delete_leftovers(plan.leftovers.len()));
-    }
-    for item in &plan.leftovers {
-        println!(
-            "  {}  {}  {}  {}{}",
-            &item.id()[..8],
-            short_time(item.modified()),
-            pad_left(&human_size(item.size()), 6),
-            truncate(item.title(), 48),
-            if item.first_prompt.is_some() {
-                l.recalled_mark()
-            } else {
-                ""
-            }
-        );
+    for line in plan_lines(model, &plan) {
+        println!("{line}");
     }
     let history = project_label_of(&model.config.join("history.jsonl").to_string_lossy());
     println!("{}", l.history_kept(&history));
@@ -936,6 +960,34 @@ mod confirm_tests {
         assert!(!transcript(dir.path(), &ids[0]).exists());
         // The file is left as it was, to be fixed by hand.
         assert!(fs::read_to_string(&fav).unwrap().contains(",]"));
+    }
+
+    /// With every project shown, each line of the list names its project; within one
+    /// project, it would only repeat the header.
+    #[test]
+    fn the_list_names_projects_with_all_projects() {
+        let dir = fixture::config();
+        let c = dir.path();
+        for all in [true, false] {
+            let m = fixture::model(c, all);
+            let picked = sessions(&m);
+            let leftovers: Vec<&LeftoverItem> = m.leftovers.iter().collect();
+            let lines = plan_lines(&m, &plan_delete(&m, &picked, &leftovers));
+            for s in &picked {
+                let line = lines.iter().find(|l| l.contains(&s.id[..8])).unwrap();
+                let label = project_label(m.find(&s.id).unwrap().1);
+                assert_eq!(line.ends_with(&format!("  · {label}")), all, "{line}");
+            }
+            for item in &leftovers {
+                let line = lines.iter().find(|l| l.contains(&item.id()[..8])).unwrap();
+                let label = format!("  · {}", item.project_label());
+                assert_eq!(line.ends_with(&label), all, "{line}");
+            }
+            if all {
+                // Leftovers of no known project say so.
+                assert!(lines.iter().any(|l| l.ends_with(lang().unknown_project())));
+            }
+        }
     }
 
     #[test]
