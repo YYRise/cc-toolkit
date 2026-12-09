@@ -1,6 +1,8 @@
 //! Output for scripts and Claude Code: `--json`, `--search` and the SessionStart hook.
 
+use super::leftovers::LeftoverItem;
 use super::{Model, display_title, project_label, session_columns, use_color};
+use crate::claude::delete::PartKind;
 use crate::claude::parse::{Role, preview_messages};
 use crate::claude::running::live_registrations;
 use crate::claude::session::{Group, Session};
@@ -49,6 +51,58 @@ struct Snippet {
 #[derive(Serialize)]
 struct ListJson<'a> {
     sessions: Vec<SessionJson<'a>>,
+    /// In the list only, not in search results.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    leftovers: Option<Vec<LeftoverJson<'a>>>,
+}
+
+/// Data of a session whose transcript is gone. It cannot be opened. Its first prompt
+/// is left out: the Claude Code plugin feeds this JSON to the model, and a leftover is
+/// often a session whose transcript was deleted on purpose.
+#[derive(Serialize)]
+struct LeftoverJson<'a> {
+    id: &'a str,
+    /// The project, `~`-shortened, if known.
+    project: Option<&'a str>,
+    /// Directory the session ran in, if known.
+    dir: Option<&'a str>,
+    /// Last change, local time.
+    modified: String,
+    /// Bytes deleting it would free.
+    size: u64,
+    parts: Vec<PartJson>,
+}
+
+#[derive(Serialize)]
+struct PartJson {
+    /// `projects`, `session-env`, `file-history` or `tasks`.
+    kind: &'static str,
+    path: String,
+    size: u64,
+}
+
+fn leftover_json<'a>(model: &Model, item: &'a LeftoverItem) -> LeftoverJson<'a> {
+    LeftoverJson {
+        id: item.id(),
+        project: item.project.as_deref(),
+        dir: item.dir.as_deref(),
+        modified: DateTime::<Local>::from(item.modified())
+            .format("%Y-%m-%d %H:%M")
+            .to_string(),
+        size: item.size(),
+        parts: item
+            .leftover
+            .parts
+            .iter()
+            .filter_map(|p| {
+                Some(PartJson {
+                    kind: PartKind::of(&model.config, &p.path)?.name(),
+                    path: p.path.to_string_lossy().into_owned(),
+                    size: p.size,
+                })
+            })
+            .collect(),
+    }
 }
 
 fn session_json<'a>(model: &Model, s: &'a Session, g: &'a Group) -> SessionJson<'a> {
@@ -69,14 +123,23 @@ fn session_json<'a>(model: &Model, s: &'a Session, g: &'a Group) -> SessionJson<
     }
 }
 
-/// `cck sessions --list --json`: the list in its on-screen order.
+/// `cck sessions --list --json`: the list in its on-screen order, then the leftovers.
 pub fn print_json(model: &Model) -> Result<()> {
     let sessions = model
         .ordered()
         .into_iter()
         .map(|(s, g)| session_json(model, s, g))
         .collect();
-    println!("{}", serde_json::to_string_pretty(&ListJson { sessions })?);
+    let leftovers = model
+        .leftovers
+        .iter()
+        .map(|i| leftover_json(model, i))
+        .collect();
+    let list = ListJson {
+        sessions,
+        leftovers: Some(leftovers),
+    };
+    println!("{}", serde_json::to_string_pretty(&list)?);
     Ok(())
 }
 
@@ -116,7 +179,11 @@ pub fn search(model: &Model, query: &str, json: bool) -> Result<()> {
                 ..session_json(model, h.session, h.group)
             })
             .collect();
-        println!("{}", serde_json::to_string_pretty(&ListJson { sessions })?);
+        let list = ListJson {
+            sessions,
+            leftovers: None,
+        };
+        println!("{}", serde_json::to_string_pretty(&list)?);
         return Ok(());
     }
     let messages: usize = hits.iter().map(|h| h.matches).sum();

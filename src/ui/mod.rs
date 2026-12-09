@@ -2,13 +2,14 @@
 //! They share the [`Model`] and the delete confirmation flow.
 
 pub mod fuzzy;
+pub mod leftovers;
 pub mod menu;
 pub mod open;
 pub mod report;
 pub mod tasks;
 pub mod theme;
 
-use crate::claude::delete::{delete_orphans, delete_sessions, find_orphans};
+use crate::claude::delete::{Leftover, delete_leftovers, delete_sessions, find_leftovers};
 use crate::claude::running::running_session_ids;
 use crate::claude::session::{self, Group, Scope, Session};
 use crate::claude::{cleanup_period_days, home_dir};
@@ -16,6 +17,7 @@ use crate::favorites::{self, Favorites};
 use crate::i18n::lang;
 use crate::text::{human_size, pad_left, pad_right, short_time, truncate};
 use anyhow::Result;
+use leftovers::LeftoverItem;
 use std::collections::HashSet;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -31,6 +33,10 @@ pub struct Model {
     pub favorites: Favorites,
     /// Claude Code's `cleanupPeriodDays`.
     pub cleanup_days: u64,
+    /// Data of sessions whose transcript is gone, in scope; see [`Model::load_leftovers`].
+    pub leftovers: Vec<LeftoverItem>,
+    /// Whether `reload` looks for leftovers again.
+    with_leftovers: bool,
 }
 
 /// What a block of the list is headed by.
@@ -61,6 +67,8 @@ impl Model {
             running: HashSet::new(),
             sort: Sort::Time,
             favorites: Favorites::load(&favorites::default_path()),
+            leftovers: Vec::new(),
+            with_leftovers: false,
         };
         model.reload()?;
         Ok(model)
@@ -75,7 +83,22 @@ impl Model {
         self.groups = session::group_by_project(session::load(&self.config, &scope)?);
         self.running = running_session_ids(&self.config);
         self.reload_favorites();
+        if self.with_leftovers {
+            self.leftovers = leftovers::load(self);
+        }
         Ok(())
+    }
+
+    /// Finds the leftovers in scope, and again on every `reload`. Only the lists show
+    /// them, so other commands (the session-start hook) do not pay for the search.
+    pub fn load_leftovers(&mut self) {
+        self.with_leftovers = true;
+        self.leftovers = leftovers::load(self);
+    }
+
+    /// Bytes held by the leftovers in scope.
+    pub fn leftover_bytes(&self) -> u64 {
+        self.leftovers.iter().map(LeftoverItem::size).sum()
     }
 
     pub fn total(&self) -> usize {
@@ -181,15 +204,25 @@ impl Model {
         }
     }
 
-    /// Counts, disk usage and order, for the finder header.
+    /// Counts, disk usage and order, for the finder header; then the leftovers, which
+    /// only the list by size shows.
     pub fn counts_label(&self) -> String {
         let l = lang();
-        format!(
+        let mut label = format!(
             "{} · {} · {}",
             l.list_counts(self.total(), self.groups.len(), self.all),
             l.usage(&human_size(self.total_bytes())),
             l.sort_label(self.sort)
-        )
+        );
+        let n = self.leftovers.len();
+        if n > 0 {
+            label += " · ";
+            label += &match self.sort {
+                Sort::Time => l.leftovers_hint(n),
+                Sort::Size => l.leftovers_listed(n, &human_size(self.leftover_bytes())),
+            };
+        }
+        label
     }
 }
 
@@ -253,6 +286,7 @@ pub fn print_list(model: &Model) {
             println!("  {line}");
         }
     }
+    leftovers::print_section(model);
 }
 
 pub fn column_header() -> String {
@@ -327,11 +361,16 @@ pub enum Outcome {
     Quit,
 }
 
-/// Lists the picked sessions, asks for confirmation, deletes, prints a report.
+/// Lists what was picked, asks for confirmation, deletes, prints a report.
 /// Running sessions are dropped up front; `delete_sessions` checks again right
-/// before deleting in case one was resumed meanwhile. Leftovers of sessions whose
-/// transcript is already gone are listed too and removed with the same answer.
-pub fn confirm_and_delete(model: &Model, picked: &[&Session]) -> Result<Outcome> {
+/// before deleting each one in case it was resumed meanwhile. Picked leftovers are
+/// listed too, and deleting sessions also cleans every other leftover, as it always
+/// has; each leftover is looked up again right before it goes.
+pub fn confirm_and_delete(
+    model: &Model,
+    picked: &[&Session],
+    picked_leftovers: &[&LeftoverItem],
+) -> Result<Outcome> {
     let l = lang();
     let mut targets = Vec::new();
     for s in picked {
@@ -344,12 +383,14 @@ pub fn confirm_and_delete(model: &Model, picked: &[&Session]) -> Result<Outcome>
             targets.push(*s);
         }
     }
-    if targets.is_empty() {
+    if targets.is_empty() && picked_leftovers.is_empty() {
         return Ok(Outcome::Unchanged);
     }
 
     println!();
-    println!("{}", l.will_delete(targets.len()));
+    if !targets.is_empty() {
+        println!("{}", l.will_delete(targets.len()));
+    }
     for s in &targets {
         println!(
             "  {}  {}  {}{}",
@@ -363,10 +404,35 @@ pub fn confirm_and_delete(model: &Model, picked: &[&Session]) -> Result<Outcome>
     if favorite_count > 0 {
         println!("{}", l.deleting_favorites(favorite_count));
     }
-    let orphans = find_orphans(&model.config);
-    if !orphans.is_empty() {
-        let size: u64 = orphans.iter().map(|o| o.size).sum();
-        println!("{}", l.will_clean_orphans(orphans.len(), &human_size(size)));
+    if !picked_leftovers.is_empty() {
+        println!("{}", l.will_delete_leftovers(picked_leftovers.len()));
+    }
+    for item in picked_leftovers {
+        println!(
+            "  {}  {}  {}  {}{}",
+            &item.id()[..8],
+            short_time(item.modified()),
+            pad_left(&human_size(item.size()), 6),
+            truncate(item.title(), 48),
+            if item.first_prompt.is_some() {
+                l.recalled_mark()
+            } else {
+                ""
+            }
+        );
+    }
+    let others: Vec<Leftover> = if targets.is_empty() {
+        Vec::new()
+    } else {
+        let picked_ids: HashSet<&str> = picked_leftovers.iter().map(|i| i.id()).collect();
+        find_leftovers(&model.config)
+            .into_iter()
+            .filter(|o| !picked_ids.contains(o.id.as_str()))
+            .collect()
+    };
+    if !others.is_empty() {
+        let size: u64 = others.iter().map(Leftover::size).sum();
+        println!("{}", l.will_clean_orphans(others.len(), &human_size(size)));
     }
     let Some(answer) = prompt(l.confirm_prompt())? else {
         return Ok(Outcome::Quit);
@@ -376,24 +442,33 @@ pub fn confirm_and_delete(model: &Model, picked: &[&Session]) -> Result<Outcome>
         return Ok(Outcome::Unchanged);
     }
 
-    let report = delete_sessions(&model.config, &targets);
-    for id in &report.skipped_running {
-        println!("{}", l.became_running(&id[..8]));
+    let mut changed = false;
+    if !targets.is_empty() {
+        let report = delete_sessions(&model.config, &targets);
+        for id in &report.skipped_running {
+            println!("{}", l.became_running(&id[..8]));
+        }
+        for (id, err) in &report.failed {
+            eprintln!("{}", l.delete_failed(id, err));
+        }
+        println!(
+            "{}",
+            l.deleted_report(report.deleted.len(), &human_size(report.freed_bytes))
+        );
+        if favorite_count > 0
+            && let Err(e) = update_favorites(model, |fav| fav.remove(&report.deleted))
+        {
+            eprintln!("{}", l.favorites_save_failed(&format!("{e:#}")));
+        }
+        changed |= !report.deleted.is_empty();
     }
-    for (id, err) in &report.failed {
-        eprintln!("{}", l.delete_failed(id, err));
-    }
-    println!(
-        "{}",
-        l.deleted_report(report.deleted.len(), &human_size(report.freed_bytes))
-    );
-    if favorite_count > 0
-        && let Err(e) = update_favorites(model, |fav| fav.remove(&report.deleted))
-    {
-        eprintln!("{}", l.favorites_save_failed(&format!("{e:#}")));
-    }
-    if !orphans.is_empty() {
-        let cleaned = delete_orphans(&model.config, &orphans);
+    let mut leftovers: Vec<&Leftover> = picked_leftovers.iter().map(|i| &i.leftover).collect();
+    leftovers.extend(&others);
+    if !leftovers.is_empty() {
+        let cleaned = delete_leftovers(&model.config, &leftovers);
+        for id in &cleaned.skipped {
+            println!("{}", l.leftover_skipped(id));
+        }
         for (path, err) in &cleaned.failed {
             eprintln!("{}", l.delete_failed(&path.display().to_string(), err));
         }
@@ -403,11 +478,12 @@ pub fn confirm_and_delete(model: &Model, picked: &[&Session]) -> Result<Outcome>
                 l.orphans_report(cleaned.removed, &human_size(cleaned.freed_bytes))
             );
         }
+        changed |= cleaned.removed > 0;
     }
-    Ok(if report.deleted.is_empty() {
-        Outcome::Unchanged
-    } else {
+    Ok(if changed {
         Outcome::Deleted
+    } else {
+        Outcome::Unchanged
     })
 }
 
@@ -451,6 +527,8 @@ mod tests {
             sort: Sort::Time,
             favorites: Favorites::load(Path::new("/nonexistent/cck/favorites.json")),
             cleanup_days: 30,
+            leftovers: Vec::new(),
+            with_leftovers: false,
         }
     }
 

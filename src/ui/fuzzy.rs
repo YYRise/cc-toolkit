@@ -2,12 +2,14 @@
 //! every message), Enter to resume, Ctrl-O to mark favorites, Ctrl-X to delete, Ctrl-S
 //! to sort by time or size, preview pane on the right.
 
+use super::leftovers::LeftoverItem;
 use super::open::{self, Went};
 use super::theme::{self, Seg};
 use super::{
     Heading, Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset,
-    project_label, prompt, running_mark, update_favorites,
+    project_label, project_label_of, prompt, running_mark, update_favorites,
 };
+use crate::claude::delete::PartKind;
 use crate::claude::parse::{Role, preview_messages};
 use crate::claude::resume::{self, Place};
 use crate::claude::session::Session;
@@ -421,8 +423,10 @@ pub fn run(model: &mut Model) -> Result<()> {
     let mut query = String::new();
     // Built on the first switch to content mode, kept across switches.
     let mut index: Option<Vec<Arc<ContentRow>>> = None;
+    // One line for the next header, e.g. why a key did nothing.
+    let mut notice: Option<&str> = None;
     loop {
-        if model.total() == 0 {
+        if model.total() == 0 && model.leftovers.is_empty() {
             println!("{}", l.no_sessions_left());
             return Ok(());
         }
@@ -441,6 +445,10 @@ pub fn run(model: &mut Model) -> Result<()> {
             }
         };
         let content = mode == Mode::Content;
+        let counts = match notice.take() {
+            Some(n) => format!("{counts}\n\x1b[1;38;5;214m{n}\x1b[0m"),
+            None => counts,
+        };
         let header = theme::header(&model.scope_label(), &counts, l.fuzzy_keys(content));
         let label = if content {
             l.content_prompt()
@@ -498,8 +506,13 @@ pub fn run(model: &mut Model) -> Result<()> {
             }
             Act::Resume | Act::Fork | Act::Copy | Act::NewTab => {
                 // These act on the highlighted line only.
-                let Some(id) = output.current.as_ref().and_then(row_session_id) else {
-                    continue; // a group header
+                let id = match target(output.current.as_ref()) {
+                    Target::Session(id) => id,
+                    Target::Leftover => {
+                        notice = Some(l.leftover_refused());
+                        continue;
+                    }
+                    Target::Nothing => continue, // a group header
                 };
                 let Some((s, g)) = model.find(&id) else {
                     continue;
@@ -577,12 +590,14 @@ pub fn run(model: &mut Model) -> Result<()> {
         if chosen.is_empty() {
             chosen.extend(output.current);
         }
-        let mut ids: Vec<String> = chosen.iter().filter_map(row_session_id).collect();
-        ids.dedup(); // content rows of one session are adjacent
-        if ids.is_empty() {
-            continue; // only group headers were picked
-        }
+        let (ids, leftover_ids) = picked_ids(&chosen);
         if act == Act::Favorite {
+            if !leftover_ids.is_empty() {
+                notice = Some(l.leftover_refused());
+            }
+            if ids.is_empty() {
+                continue; // only leftovers or group headers
+            }
             if let Err(e) = update_favorites(model, |fav| {
                 fav.toggle(&ids);
                 true
@@ -596,14 +611,22 @@ pub fn run(model: &mut Model) -> Result<()> {
             model.reload_favorites();
             continue;
         }
+        if ids.is_empty() && leftover_ids.is_empty() {
+            continue; // only group headers were picked
+        }
         let picked: Vec<&Session> = model
             .groups
             .iter()
             .flat_map(|g| &g.sessions)
             .filter(|s| ids.contains(&s.id))
             .collect();
+        let picked_leftovers: Vec<&LeftoverItem> = model
+            .leftovers
+            .iter()
+            .filter(|i| leftover_ids.iter().any(|id| id == i.id()))
+            .collect();
 
-        match confirm_and_delete(model, &picked)? {
+        match confirm_and_delete(model, &picked, &picked_leftovers)? {
             Outcome::Quit => return Ok(()),
             Outcome::Unchanged | Outcome::Deleted => {}
         }
@@ -620,12 +643,47 @@ pub fn run(model: &mut Model) -> Result<()> {
     }
 }
 
-/// Session id of a picked line; `None` for group headers.
+/// Session id of a picked line; `None` for group headers and leftovers.
 fn row_session_id(m: &MatchedItem) -> Option<String> {
     if let Some(r) = m.downcast_item::<SessionRow>() {
         return Some(r.id.clone());
     }
     m.downcast_item::<ContentRow>().map(|r| r.id.clone())
+}
+
+/// Session id of a picked leftover line.
+fn row_leftover_id(m: &MatchedItem) -> Option<String> {
+    m.downcast_item::<LeftoverRow>().map(|r| r.id.clone())
+}
+
+/// What the highlighted line is, for the keys that act on it alone.
+#[derive(Debug, PartialEq, Eq)]
+enum Target {
+    Session(String),
+    /// Nothing to resume, copy, open or mark: those keys refuse it.
+    Leftover,
+    /// A group header, or no line at all.
+    Nothing,
+}
+
+fn target(current: Option<&MatchedItem>) -> Target {
+    let Some(m) = current else {
+        return Target::Nothing;
+    };
+    match (row_session_id(m), row_leftover_id(m)) {
+        (Some(id), _) => Target::Session(id),
+        (None, Some(_)) => Target::Leftover,
+        (None, None) => Target::Nothing,
+    }
+}
+
+/// Ids of the sessions and of the leftovers among picked lines, in order. Group
+/// headers have none; the content rows of one session (adjacent) give one id.
+fn picked_ids(chosen: &[MatchedItem]) -> (Vec<String>, Vec<String>) {
+    let mut sessions: Vec<String> = chosen.iter().filter_map(row_session_id).collect();
+    sessions.dedup();
+    let leftovers = chosen.iter().filter_map(row_leftover_id).collect();
+    (sessions, leftovers)
 }
 
 /// One message in content mode. Only the message text is searched.
@@ -799,6 +857,162 @@ fn content_rows(model: &Model, color: bool) -> Vec<Arc<ContentRow>> {
         .collect()
 }
 
+/// What is left of a session whose transcript is gone, in the list by size. Tab and
+/// Ctrl-X select and delete it; the keys that resume, copy, open or mark a session
+/// refuse it.
+struct LeftoverRow {
+    id: String,
+    /// What is searched: time, size, id, tag and title shown, then the project (in
+    /// all-projects mode) and the word "leftover", hidden.
+    text: String,
+    /// How many leading chars of `text` are shown.
+    shown: usize,
+    segs: Vec<(usize, usize, Seg)>,
+    /// Char range of the title in `text`: it gets shorter when the row is too wide.
+    title_chars: (usize, usize),
+    /// How many leading chars of `text` must fit in the list: through the title.
+    fit_chars: usize,
+    color: bool,
+    /// Built with the row: it needs no file reads.
+    preview: String,
+}
+
+impl SkimItem for LeftoverRow {
+    fn text(&self) -> Cow<'_, str> {
+        Cow::Borrowed(&self.text)
+    }
+
+    fn display(&self, ctx: DisplayContext) -> Line<'_> {
+        // As in SessionRow::display: highlight on the full text, color, then shorten
+        // the title; a match among the chars cut off colors the ellipsis.
+        let base = ctx.base_style;
+        let matched = base.patch(ctx.matched_style);
+        let matches = ctx.matches.clone();
+        let width = ctx.container_width;
+        let mut line = take_chars(ctx.to_line(Cow::Borrowed(&self.text)), self.shown);
+        if self.color {
+            for &(start, end, seg) in &self.segs {
+                let style = theme::seg_style(seg);
+                line = restyle_chars(line, start, end, |st| {
+                    if st == base { st.patch(style) } else { st }
+                });
+            }
+        }
+        shorten_chars(line, self.title_chars, self.fit_chars, width, |cut| {
+            let hidden = matched_in(&matches, &self.text, cut);
+            Span::styled("…", if hidden { matched } else { base })
+        })
+    }
+
+    fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
+        if self.color {
+            ItemPreview::AnsiText(self.preview.clone())
+        } else {
+            ItemPreview::Text(strip_ansi(&self.preview))
+        }
+    }
+}
+
+/// `MM-DD HH:MM  SIZE  ID8  [project]  leftover  first prompt (from prompt history)`
+fn leftover_row(
+    model: &Model,
+    item: &LeftoverItem,
+    place: ProjectPlace,
+    color: bool,
+) -> Arc<dyn SkimItem> {
+    let l = lang();
+    let mut row = RowText::default();
+    row.push(&short_time(item.modified()), Seg::Time);
+    row.push(
+        &pad_left(&human_size(item.size()), 6),
+        Seg::Size(item.size()),
+    );
+    row.push(&item.id()[..8], Seg::Id);
+    if let ProjectPlace::Column(width) = place {
+        let label = project_tail(item.project_label());
+        row.push(&pad_right(&label, width), Seg::Project);
+    }
+    row.push(l.leftover_tag(), Seg::Leftover);
+    let title = truncate(item.title(), 200);
+    let recalled = item.first_prompt.is_some();
+    row.push(&title, if recalled { Seg::Title } else { Seg::Note });
+    let title_chars = (row.chars - title.chars().count(), row.chars);
+    let fit_chars = row.chars;
+    if recalled {
+        row.push_after("", l.recalled_mark(), Seg::Note);
+    }
+    let shown = row.chars;
+    // Searchable but hidden: the project, and the word "leftover", so typing it
+    // narrows the list to leftovers.
+    if model.all {
+        row.push(item.project_label(), Seg::Title);
+    }
+    row.push(l.leftover_word(), Seg::Title);
+    Arc::new(LeftoverRow {
+        id: item.id().to_string(),
+        text: row.text,
+        shown,
+        segs: row.segs,
+        title_chars,
+        fit_chars,
+        color,
+        preview: leftover_preview(model, item),
+    })
+}
+
+/// Why it is a leftover, when it changed, what remains of it and its first prompt.
+fn leftover_preview(model: &Model, item: &LeftoverItem) -> String {
+    let l = lang();
+    let theme::PreviewColors {
+        title: accent,
+        label: dim,
+        user,
+        ..
+    } = theme::PREVIEW;
+    let rule = format!("\x1b[{dim}m────────────────────────────────────────\x1b[0m\n");
+    let mut out = format!("\x1b[{accent}m{}\x1b[0m", item.title());
+    if item.first_prompt.is_some() {
+        out += &format!("\x1b[{dim}m{}\x1b[0m", l.recalled_mark());
+    }
+    out += &format!("\n\n\x1b[38;5;214m{}\x1b[0m\n\n", l.leftover_reason());
+    out += &format!("\x1b[{dim}mID\x1b[0m    {}\n", item.id());
+    out += &format!(
+        "\x1b[{dim}m{}\x1b[0m  {}   \x1b[{dim}m{}\x1b[0m  {}\n",
+        l.preview_modified(),
+        DateTime::<Local>::from(item.modified()).format("%Y-%m-%d %H:%M"),
+        l.preview_size(),
+        human_size(item.size())
+    );
+    out += &format!(
+        "\x1b[{dim}m{}\x1b[0m  {}\n",
+        l.preview_project(),
+        item.project_label()
+    );
+    out += &rule;
+    out += &format!("\x1b[{dim}m{}\x1b[0m\n", l.leftover_parts());
+    for part in &item.leftover.parts {
+        let path = part.path.strip_prefix(&model.config).unwrap_or(&part.path);
+        let kind = PartKind::of(&model.config, &part.path).map_or("", |k| l.part_label(k));
+        out += &format!(
+            "  {}  {}  \x1b[{dim}m{kind}\x1b[0m\n",
+            pad_left(&human_size(part.size), 6),
+            path.display()
+        );
+    }
+    if let Some(prompt) = &item.first_prompt {
+        let history = project_label_of(&model.config.join("history.jsonl").to_string_lossy());
+        out += &rule;
+        out += &format!(
+            "\x1b[{dim}m{}\x1b[0m\n\x1b[{user}m[user]\x1b[0m {}\n",
+            l.first_prompt_label(&history),
+            truncate_chars(prompt, 500)
+        );
+    }
+    out += &rule;
+    out += &format!("\x1b[1m{}\x1b[0m\n", l.leftover_delete_hint());
+    out
+}
+
 fn rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
     match model.sort {
         Sort::Time => grouped_rows(model, color),
@@ -838,30 +1052,47 @@ fn grouped_rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
     rows
 }
 
-/// By size: one flat list, largest first. In all-projects mode each row names its
-/// project, since there are no group headers.
+/// By size: one flat list, largest first, leftovers among the sessions: this is the
+/// list for finding what to delete. In all-projects mode each row names its project,
+/// since there are no group headers.
 fn sized_rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
     let rows: Vec<(&Session, String)> = model
         .ordered()
         .into_iter()
         .map(|(s, g)| (s, project_label(g)))
         .collect();
-    // As wide as the longest name in it: short names leave the titles more room.
+    // As wide as the longest name in it, a leftover's too: short names leave the
+    // titles more room.
     let width = rows
         .iter()
         .map(|(_, label)| project_tail(label).width())
+        .chain(
+            model
+                .leftovers
+                .iter()
+                .map(|i| project_tail(i.project_label()).width()),
+        )
         .max()
         .unwrap_or(0);
-    rows.iter()
-        .map(|(s, label)| {
-            let place = if model.all {
-                ProjectPlace::Column(width)
-            } else {
-                ProjectPlace::Hidden
-            };
-            session_row(model, s, label, place, color)
-        })
-        .collect()
+    let place = if model.all {
+        ProjectPlace::Column(width)
+    } else {
+        ProjectPlace::Hidden
+    };
+    let mut all: Vec<(u64, Arc<dyn SkimItem>)> = rows
+        .iter()
+        .map(|(s, label)| (s.total_size(), session_row(model, s, label, place, color)))
+        .collect();
+    all.extend(
+        model
+            .leftovers
+            .iter()
+            .map(|i| (i.size(), leftover_row(model, i, place, color))),
+    );
+    // Stable: the sessions are in order already, and come before leftovers of the
+    // same size.
+    all.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
+    all.into_iter().map(|(_, row)| row).collect()
 }
 
 /// Widest the project column in the by-size list gets.
@@ -1146,6 +1377,133 @@ mod tests {
         assert_eq!(first_match(&Matches::ByteRange(1, 3), text), 0);
     }
 
+    fn matched(row: Arc<dyn SkimItem>) -> MatchedItem {
+        MatchedItem::new(
+            row,
+            skim::Rank::default(),
+            None,
+            &skim::item::RankBuilder::default(),
+        )
+    }
+
+    /// The list by size of the fixture in `leftovers::tests`: session `S` and three
+    /// leftovers, by size.
+    #[test]
+    fn leftovers_join_the_list_by_size_only() {
+        use super::super::leftovers::tests::{A, B, C, S, config, model};
+        let dir = config();
+        let mut m = model(dir.path(), true);
+        let order = |m: &Model| -> Vec<String> {
+            rows(m, false)
+                .iter()
+                .filter_map(|r| {
+                    let any = (**r).as_any();
+                    any.downcast_ref::<SessionRow>()
+                        .map(|r| r.id.clone())
+                        .or_else(|| any.downcast_ref::<LeftoverRow>().map(|r| r.id.clone()))
+                })
+                .collect()
+        };
+        // By time: sessions only.
+        assert_eq!(order(&m), [S]);
+        m.sort = Sort::Size;
+        // 3000, 200, 80-odd (the transcript), 10 bytes.
+        assert_eq!(order(&m), [A, B, S, C]);
+    }
+
+    #[test]
+    fn a_leftover_row_shows_what_it_is_and_hides_what_is_only_searched() {
+        use super::super::leftovers::tests::{A, C, config, model};
+        let l = lang();
+        let dir = config();
+        let mut m = model(dir.path(), true);
+        m.sort = Sort::Size;
+        let rows = rows(&m, false);
+        let leftover = |id: &str| {
+            rows.iter()
+                .find_map(|r| {
+                    (**r)
+                        .as_any()
+                        .downcast_ref::<LeftoverRow>()
+                        .filter(|r| r.id == id)
+                })
+                .unwrap()
+        };
+        let a = leftover(A);
+        let shown: String = a.text.chars().take(a.shown).collect();
+        assert!(shown.contains("aaaaaaaa"), "{shown}");
+        assert!(
+            shown.ends_with(&format!(
+                "{}  fix the login bug{}",
+                l.leftover_tag(),
+                l.recalled_mark()
+            )),
+            "{shown}"
+        );
+        // Searchable but not shown: the project and the word "leftover".
+        let hidden: String = a.text.chars().skip(a.shown).collect();
+        assert!(hidden.contains("/w/app") && hidden.contains(l.leftover_word()));
+        let title: String = a
+            .text
+            .chars()
+            .skip(a.title_chars.0)
+            .take(a.title_chars.1 - a.title_chars.0)
+            .collect();
+        assert_eq!(title, "fix the login bug");
+
+        let preview = strip_ansi(&a.preview);
+        let at = |needle: &str| {
+            preview
+                .find(needle)
+                .unwrap_or_else(|| panic!("{needle:?} not in {preview}"))
+        };
+        // In this order: why, which, what remains, the first prompt, what to do.
+        let order = [
+            at(l.leftover_reason()),
+            at(A),
+            at(&format!("file-history/{A}")),
+            at(&format!("projects/-w-app/{A}")),
+            at("[user] fix the login bug"),
+            at(l.leftover_delete_hint()),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{preview}");
+        assert!(preview.contains(l.part_label(PartKind::FileHistory)));
+        assert!(preview.trim_end().ends_with(l.leftover_delete_hint()));
+
+        let c = leftover(C);
+        let shown: String = c.text.chars().take(c.shown).collect();
+        assert!(shown.ends_with(l.no_transcript()), "{shown}");
+        assert!(!strip_ansi(&c.preview).contains("[user]"));
+    }
+
+    /// Enter, Ctrl-V, Ctrl-F, Ctrl-Y and Ctrl-O act on session ids only: a leftover
+    /// line never becomes one, so those keys cannot touch it. Ctrl-X gets it apart.
+    #[test]
+    fn keys_for_sessions_never_get_a_leftover() {
+        use super::super::leftovers::tests::{A, B, S, config, model};
+        let dir = config();
+        let mut m = model(dir.path(), true);
+        m.sort = Sort::Size;
+        let all: Vec<MatchedItem> = rows(&m, false).into_iter().map(matched).collect();
+        let by_id = |id: &str| {
+            all.iter()
+                .find(|r| row_session_id(r).or_else(|| row_leftover_id(r)).as_deref() == Some(id))
+                .unwrap()
+        };
+        assert_eq!(target(Some(by_id(A))), Target::Leftover);
+        assert_eq!(row_session_id(by_id(A)), None);
+        assert_eq!(target(Some(by_id(S))), Target::Session(S.to_string()));
+        assert_eq!(target(None), Target::Nothing);
+
+        let chosen = [by_id(A).clone(), by_id(S).clone(), by_id(B).clone()];
+        let (sessions, leftovers) = picked_ids(&chosen);
+        assert_eq!(sessions, [S]);
+        assert_eq!(leftovers, [A, B]);
+        // Only leftovers picked: nothing for Ctrl-O to mark.
+        let (sessions, _) = picked_ids(&chosen[..1]);
+        assert!(sessions.is_empty());
+    }
+
     #[test]
     fn keys_map_to_actions() {
         let accept = |k: Option<&str>| Event::Action(Action::Accept(k.map(String::from)));
@@ -1249,6 +1607,8 @@ mod tests {
                 "/nonexistent/cck/favorites.json",
             )),
             cleanup_days: 30,
+            leftovers: Vec::new(),
+            with_leftovers: false,
         }
     }
 
@@ -1409,5 +1769,112 @@ mod tests {
         }
         // Not one of the keys that close the finder: the list stays open.
         assert!(KEY_BINDS.iter().all(|(k, _)| *k != "ctrl-a"));
+    }
+
+    /// The leftover rows of the fixture in `leftovers::tests`, by size, all projects.
+    fn leftover_rows(m: &mut Model) -> Vec<Arc<dyn SkimItem>> {
+        m.sort = Sort::Size;
+        rows(m, false)
+            .into_iter()
+            .filter(|r| (**r).as_any().is::<LeftoverRow>())
+            .collect()
+    }
+
+    fn leftover_id(row: &Arc<dyn SkimItem>) -> &str {
+        &(**row).as_any().downcast_ref::<LeftoverRow>().unwrap().id
+    }
+
+    /// By size, leftovers and sessions share the project column: as wide as the longest
+    /// name among both (at most 16), so the rows line up.
+    #[test]
+    fn leftovers_share_the_project_column_with_sessions() {
+        use super::super::leftovers::tests::{S, config, model};
+        let dir = config();
+        let mut m = model(dir.path(), true);
+        let leftovers = leftover_rows(&mut m);
+        let session_label = project_label(&m.groups[0]);
+        let width = m
+            .leftovers
+            .iter()
+            .map(|i| project_tail(i.project_label()).width())
+            .chain([project_tail(&session_label).width()])
+            .max()
+            .unwrap();
+        // A leftover's project ("/w/other") is longer than the session's.
+        assert!(width > project_tail(&session_label).width());
+        let column = |label: &str| pad_right(&project_tail(label), width);
+
+        let rows = rows(&m, false);
+        let session = rows
+            .iter()
+            .find(|r| (***r).as_any().is::<SessionRow>())
+            .unwrap();
+        let line = shown(session, 200);
+        let expect = format!("{}  {}  ", &S[..8], column(&session_label));
+        assert!(line.contains(&expect), "{line:?} lacks {expect:?}");
+        assert_eq!(leftovers.len(), 3);
+        for row in &leftovers {
+            let item = m.leftovers.iter().find(|i| i.id() == leftover_id(row));
+            let label = item.unwrap().project_label();
+            let line = shown(row, 200);
+            let tag = lang().leftover_tag();
+            let expect = format!("{}  {}  {tag}", &leftover_id(row)[..8], column(label));
+            assert!(line.contains(&expect), "{line:?} lacks {expect:?}");
+        }
+    }
+
+    #[test]
+    fn a_match_cut_off_with_a_leftover_title_colors_the_ellipsis() {
+        use super::super::leftovers::tests::{A, config, model};
+        let dir = config();
+        let mut m = model(dir.path(), true);
+        let rows = leftover_rows(&mut m);
+        let row = rows.iter().find(|r| leftover_id(r) == A).unwrap();
+        let fit = (**row).as_any().downcast_ref::<LeftoverRow>().unwrap();
+        let text = row.text().into_owned();
+        let at = |word: &str| text[..text.find(word).unwrap()].chars().count();
+        // Three columns short of the whole title: "fix the login b…".
+        let width = text.chars().take(fit.fit_chars).collect::<String>().width() - 3;
+        let cyan = Style::default().fg(Color::Cyan);
+        let ellipsis = |matches: Matches, width: usize| -> Option<Style> {
+            let ctx = DisplayContext {
+                score: 0,
+                matches,
+                container_width: width,
+                base_style: Style::default(),
+                matched_style: cyan,
+            };
+            let line = row.display(ctx);
+            let cut = line.spans.iter().position(|s| s.content == "…")?;
+            // The title through the ellipsis fits; the note after it may run over.
+            let used: usize = line.spans[..=cut].iter().map(|s| s.width()).sum();
+            assert!(used <= width, "{used} > {width}");
+            Some(line.spans[cut].style)
+        };
+        let (fix, bug) = (at("fix the"), at("bug"));
+        assert_eq!(
+            ellipsis(Matches::CharRange(bug, bug + 3), width),
+            Some(cyan)
+        );
+        assert_eq!(
+            ellipsis(Matches::CharIndices(vec![bug + 1]), width),
+            Some(cyan)
+        );
+        // A match still in sight leaves it plain; nothing cut, no ellipsis.
+        let plain = Some(Style::default());
+        assert_eq!(ellipsis(Matches::CharRange(fix, fix + 3), width), plain);
+        assert_eq!(ellipsis(Matches::None, width), plain);
+        assert_eq!(ellipsis(Matches::CharRange(bug, bug + 3), 400), None);
+    }
+
+    /// Tab and Ctrl-A (toggle-all) skip only disabled rows: leftovers can be picked.
+    #[test]
+    fn leftover_rows_can_be_selected() {
+        use super::super::leftovers::tests::{config, model};
+        let dir = config();
+        let mut m = model(dir.path(), true);
+        let rows = leftover_rows(&mut m);
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|r| !r.disabled()));
     }
 }

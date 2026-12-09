@@ -376,3 +376,168 @@ fn session_start_hook_warns_about_expiring_favorites() {
         "{msg}"
     );
 }
+
+/// A directory `config/rel` holding one file of `bytes` bytes, both three days old:
+/// what a session leaves behind once its transcript is gone.
+fn leftover(config: &Path, rel: &str, bytes: usize) {
+    let path = config.join(rel);
+    fs::create_dir_all(&path).unwrap();
+    fs::write(path.join("f"), "x".repeat(bytes)).unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 24 * 3600);
+    for p in [path.join("f"), path] {
+        fs::File::open(&p).unwrap().set_modified(old).unwrap();
+    }
+}
+
+#[test]
+fn leftovers_in_the_list_and_in_json() {
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd = cwd.path().canonicalize().unwrap();
+    let config = fixture(&cwd, 1);
+    let c = config.path();
+    let data = tempfile::tempdir().unwrap();
+    let project = fs::read_dir(c.join("projects"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .file_name()
+        .into_string()
+        .unwrap();
+    // One leftover of this project, one of a project only the history knows.
+    let here = "aaaaaaaa-0000-4000-8000-000000000001";
+    let other = "bbbbbbbb-0000-4000-8000-000000000002";
+    leftover(c, &format!("projects/{project}/{here}"), 2000);
+    leftover(c, &format!("file-history/{other}"), 100);
+    let history = [
+        serde_json::json!({"display": "fix the login bug", "project": cwd, "sessionId": here}),
+        serde_json::json!({"display": "notes", "project": "/w/other", "sessionId": other}),
+    ];
+    let history: String = history.iter().map(|v| format!("{v}\n")).collect();
+    fs::write(c.join("history.jsonl"), &history).unwrap();
+
+    let list = |args: &[&str]| {
+        let out = cck_with(c, &cwd, data.path(), args).output().unwrap();
+        assert!(out.status.success(), "{args:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    // In the project: its own leftover only, after the sessions.
+    let out = list(&["s", "-l"]);
+    let section = out.find("Leftovers (no transcript) · 1 · ").expect(&out);
+    assert!(out.find("title 0").unwrap() < section, "{out}");
+    assert!(
+        out.contains("fix the login bug (from prompt history)"),
+        "{out}"
+    );
+    assert!(!out.contains("notes"), "{out}");
+    // Every project: both, the other one under the project the history names.
+    let out = list(&["s", "-l", "-a"]);
+    assert!(out.contains("Leftovers (no transcript) · 2 · "), "{out}");
+    assert!(
+        out.contains("/w/other  notes (from prompt history)"),
+        "{out}"
+    );
+
+    let json = list(&["s", "--json", "-a"]);
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    // Sessions look exactly as before.
+    let mut keys: Vec<&str> = v["sessions"][0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "days_left",
+            "dir",
+            "favorite",
+            "id",
+            "modified",
+            "project",
+            "running",
+            "size",
+            "title"
+        ]
+    );
+    let leftovers = v["leftovers"].as_array().unwrap();
+    assert_eq!(leftovers.len(), 2);
+    let mine = leftovers.iter().find(|l| l["id"] == here).unwrap();
+    let mut keys: Vec<&str> = mine
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort();
+    assert_eq!(keys, ["dir", "id", "modified", "parts", "project", "size"]);
+    // The first prompts stay out of the JSON, which the plugin hands to the model.
+    assert!(
+        !json.contains("fix the login bug") && !json.contains("notes"),
+        "{json}"
+    );
+    assert_eq!(mine["project"], v["sessions"][0]["project"]);
+    assert_eq!(mine["dir"], cwd.to_str().unwrap());
+    assert_eq!(mine["size"], 2000);
+    assert_eq!(mine["parts"][0]["kind"], "projects");
+    assert!(mine["parts"][0]["path"].as_str().unwrap().ends_with(here));
+    let theirs = leftovers.iter().find(|l| l["id"] == other).unwrap();
+    assert_eq!(theirs["project"], "/w/other");
+    assert_eq!(theirs["parts"][0]["kind"], "file-history");
+
+    // Search results have no leftovers; nothing was deleted or written.
+    let v: serde_json::Value =
+        serde_json::from_str(&list(&["s", "--search", "title", "--json"])).unwrap();
+    assert!(v.get("leftovers").is_none(), "{v}");
+    assert!(c.join(format!("projects/{project}/{here}/f")).exists());
+    assert!(c.join(format!("file-history/{other}/f")).exists());
+    assert_eq!(
+        fs::read_to_string(c.join("history.jsonl")).unwrap(),
+        history
+    );
+}
+
+/// A project whose transcripts are all gone still lists what they left behind,
+/// instead of saying it has no sessions.
+#[test]
+fn a_project_with_only_leftovers_lists_them() {
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd = cwd.path().canonicalize().unwrap();
+    let config = fixture(&cwd, 1);
+    let c = config.path();
+    let data = tempfile::tempdir().unwrap();
+    let project = fs::read_dir(c.join("projects"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let transcript = fs::read_dir(&project)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::remove_file(transcript).unwrap();
+    let out = cck_with(c, &cwd, data.path(), &["s", "-l"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "no sessions, no leftovers");
+
+    let id = "aaaaaaaa-0000-4000-8000-000000000001";
+    let rel = project.strip_prefix(c).unwrap().join(id);
+    leftover(c, rel.to_str().unwrap(), 500);
+    let out = cck_with(c, &cwd, data.path(), &["s", "-l"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("Leftovers (no transcript) · 1 · "),
+        "{stdout}"
+    );
+    assert!(stdout.contains("aaaaaaaa"), "{stdout}");
+    assert!(stdout.contains("(no transcript)"), "{stdout}");
+}

@@ -9,14 +9,15 @@
 //! running sessions are re-checked right before each session is deleted, and symlinks
 //! are removed as links, never followed.
 //!
-//! Orphans are the same per-session paths left behind after the transcript is gone
-//! (deleted by hand, or by Claude Code's own cleanup). They are offered for removal
-//! together with a delete; see [`find_orphans`].
+//! Leftovers are the same per-session paths left behind after the transcript is gone
+//! (deleted by hand, or by Claude Code's own cleanup). They are listed by session
+//! ([`find_leftovers`]) and removed on request or together with a delete; see
+//! [`find_orphans`] for which paths count.
 
 use super::running::running_session_ids;
 use super::session::Session;
 use anyhow::{Result, bail};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -129,11 +130,13 @@ fn remove_path(path: &Path) -> Result<u64> {
     }
 }
 
-/// A session's data whose transcript no longer exists.
+/// A path left behind by a session whose transcript no longer exists.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Orphan {
     pub path: PathBuf,
     pub size: u64,
+    /// Latest change of the path or of anything under it.
+    pub modified: SystemTime,
 }
 
 /// Leftovers changed more recently than this are kept: a session that has just
@@ -144,11 +147,20 @@ const ORPHAN_MIN_AGE: Duration = Duration::from_secs(24 * 3600);
 /// `tasks/<id>`) whose session has no transcript in any project, is not running, and
 /// that nothing touched for [`ORPHAN_MIN_AGE`].
 pub fn find_orphans(config_dir: &Path) -> Vec<Orphan> {
-    find_orphans_at(config_dir, SystemTime::now())
+    let running = running_session_ids(config_dir);
+    find_orphans_at(config_dir, SystemTime::now(), None, &|id| {
+        running.contains(id)
+    })
 }
 
-fn find_orphans_at(config_dir: &Path, now: SystemTime) -> Vec<Orphan> {
-    let running = running_session_ids(config_dir);
+/// [`find_orphans`] as of `now`, for session `only` if given, with `running` saying
+/// which sessions run.
+fn find_orphans_at(
+    config_dir: &Path,
+    now: SystemTime,
+    only: Option<&str>,
+    running: &dyn Fn(&str) -> bool,
+) -> Vec<Orphan> {
     let mut transcripts = HashSet::new();
     let mut candidates = Vec::new();
     for project in read_dir_paths(&config_dir.join("projects")) {
@@ -182,43 +194,164 @@ fn find_orphans_at(config_dir: &Path, now: SystemTime) -> Vec<Orphan> {
         .unwrap_or(SystemTime::UNIX_EPOCH);
     let mut orphans: Vec<Orphan> = candidates
         .into_iter()
-        .filter(|(id, path)| {
-            !transcripts.contains(id)
-                && !running.contains(id)
-                && newest_change(path).is_some_and(|t| t <= cutoff)
-        })
-        .map(|(_, path)| Orphan {
-            size: path_size(&path),
-            path,
+        .filter(|(id, _)| only.is_none_or(|o| o == id) && !transcripts.contains(id) && !running(id))
+        .filter_map(|(_, path)| {
+            let modified = newest_change(&path).filter(|t| *t <= cutoff)?;
+            Some(Orphan {
+                size: path_size(&path),
+                path,
+                modified,
+            })
         })
         .collect();
     orphans.sort_by(|a, b| a.path.cmp(&b.path));
     orphans
 }
 
+/// What is left of one session whose transcript is gone: its paths that
+/// [`find_orphans`] finds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leftover {
+    pub id: String,
+    /// Sorted by path.
+    pub parts: Vec<Orphan>,
+}
+
+impl Leftover {
+    /// Bytes deleting it frees.
+    pub fn size(&self) -> u64 {
+        self.parts.iter().map(|p| p.size).sum()
+    }
+
+    /// Latest change of any of its paths.
+    pub fn modified(&self) -> SystemTime {
+        self.parts
+            .iter()
+            .map(|p| p.modified)
+            .max()
+            .unwrap_or(SystemTime::UNIX_EPOCH)
+    }
+
+    /// The encoded name of the project directory holding its `projects/<p>/<id>/`,
+    /// if it has one: the project the session belonged to.
+    pub fn project_dir(&self, config_dir: &Path) -> Option<String> {
+        let projects = config_dir.join("projects");
+        self.parts.iter().find_map(|o| {
+            let project = o.path.parent()?;
+            if project.parent()? != projects {
+                return None;
+            }
+            Some(project.file_name()?.to_string_lossy().into_owned())
+        })
+    }
+}
+
+/// Which of a session's places a path is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartKind {
+    /// `projects/<p>/<id>/`: saved tool outputs and sub-agent transcripts.
+    Projects,
+    SessionEnv,
+    FileHistory,
+    Tasks,
+}
+
+impl PartKind {
+    /// The kind of `path`, one of a session's paths under `config_dir`.
+    pub fn of(config_dir: &Path, path: &Path) -> Option<PartKind> {
+        let top = path.strip_prefix(config_dir).ok()?.components().next()?;
+        match top.as_os_str().to_str()? {
+            "projects" => Some(PartKind::Projects),
+            "session-env" => Some(PartKind::SessionEnv),
+            "file-history" => Some(PartKind::FileHistory),
+            "tasks" => Some(PartKind::Tasks),
+            _ => None,
+        }
+    }
+
+    /// The directory under the config dir, as in `--json`.
+    pub fn name(self) -> &'static str {
+        match self {
+            PartKind::Projects => "projects",
+            PartKind::SessionEnv => "session-env",
+            PartKind::FileHistory => "file-history",
+            PartKind::Tasks => "tasks",
+        }
+    }
+}
+
+/// [`find_orphans`] by session, sorted by id.
+pub fn find_leftovers(config_dir: &Path) -> Vec<Leftover> {
+    let mut by_id: BTreeMap<String, Vec<Orphan>> = BTreeMap::new();
+    for o in find_orphans(config_dir) {
+        // The last component is the session id: see `find_orphans_at`.
+        if let Some(id) = o.path.file_name().and_then(|n| n.to_str()) {
+            by_id.entry(id.to_string()).or_default().push(o);
+        }
+    }
+    by_id
+        .into_iter()
+        .map(|(id, parts)| Leftover { id, parts })
+        .collect()
+}
+
 #[derive(Debug, Default)]
-pub struct OrphanReport {
+pub struct LeftoverReport {
+    /// Leftovers whose paths were removed.
     pub removed: usize,
+    /// Leftovers that were no longer leftovers when looked up again: kept.
+    pub skipped: Vec<String>,
     pub freed_bytes: u64,
     pub failed: Vec<(PathBuf, String)>,
 }
 
-/// Removes the given orphans. They are looked up again first, so anything that came
-/// back to life since (a resumed session, a fresh write) is left alone, and only paths
-/// this module built itself are ever removed.
-pub fn delete_orphans(config_dir: &Path, orphans: &[Orphan]) -> OrphanReport {
-    let still: HashSet<PathBuf> = find_orphans(config_dir)
-        .into_iter()
-        .map(|o| o.path)
-        .collect();
-    let mut report = OrphanReport::default();
-    for o in orphans.iter().filter(|o| still.contains(&o.path)) {
-        match remove_path(&o.path) {
-            Ok(freed) => {
-                report.removed += 1;
-                report.freed_bytes += freed;
+/// Removes the given leftovers. Each session is looked up again right before its paths
+/// go, so one that came back to life since (its transcript is back, it runs, something
+/// wrote to it) is kept, and only paths found again for it are removed: what a
+/// [`Leftover`] lists is never trusted as such.
+pub fn delete_leftovers(config_dir: &Path, leftovers: &[&Leftover]) -> LeftoverReport {
+    delete_leftovers_with(config_dir, leftovers, |id| {
+        running_session_ids(config_dir).contains(id)
+    })
+}
+
+/// [`delete_leftovers`] with `running` asked about each session just before deleting it.
+fn delete_leftovers_with(
+    config_dir: &Path,
+    leftovers: &[&Leftover],
+    running: impl Fn(&str) -> bool,
+) -> LeftoverReport {
+    let mut report = LeftoverReport::default();
+    for leftover in leftovers {
+        let is_running = running(&leftover.id);
+        let still: HashSet<PathBuf> =
+            find_orphans_at(config_dir, SystemTime::now(), Some(&leftover.id), &|_| {
+                is_running
+            })
+            .into_iter()
+            .map(|o| o.path)
+            .collect();
+        let parts: Vec<&Orphan> = leftover
+            .parts
+            .iter()
+            .filter(|o| still.contains(&o.path))
+            .collect();
+        if parts.is_empty() {
+            report.skipped.push(leftover.id.clone());
+            continue;
+        }
+        let mut removed_any = false;
+        for o in parts {
+            match remove_path(&o.path) {
+                Ok(freed) => {
+                    removed_any = true;
+                    report.freed_bytes += freed;
+                }
+                Err(e) => report.failed.push((o.path.clone(), format!("{e:#}"))),
             }
-            Err(e) => report.failed.push((o.path.clone(), format!("{e:#}"))),
+        }
+        if removed_any {
+            report.removed += 1;
         }
     }
     report
@@ -428,37 +561,204 @@ mod tests {
         );
     }
 
+    const OLD: u64 = 3 * 24 * 3600;
+
+    /// Leftover data of session `id` under `dir` (`file-history`, `session-env`,
+    /// `tasks` or `projects/<p>`): a directory holding one file of `bytes` bytes,
+    /// both changed `OLD` seconds ago.
+    fn leftover(c: &Path, dir: &str, id: &str, bytes: usize) -> PathBuf {
+        let path = c.join(dir).join(id);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("f"), "x".repeat(bytes)).unwrap();
+        age(&path.join("f"), OLD);
+        age(&path, OLD);
+        path
+    }
+
+    /// Sets the modification time of the symlink `path` itself.
+    fn age_link(path: &Path, secs: u64) {
+        use std::os::unix::ffi::OsStrExt;
+        let t = (SystemTime::now() - Duration::from_secs(secs))
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as libc::time_t;
+        let times = [libc::timespec {
+            tv_sec: t,
+            tv_nsec: 0,
+        }; 2];
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `c` is a valid C string and `times` holds two timespecs.
+        let rc = unsafe {
+            libc::utimensat(
+                libc::AT_FDCWD,
+                c.as_ptr(),
+                times.as_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+    }
+
     #[test]
-    fn delete_orphans_rechecks_before_removing() {
+    fn leftovers_are_the_orphans_by_session() {
         let dir = tempfile::tempdir().unwrap();
         let c = dir.path();
         let a = "aaaaaaaa-0000-4000-8000-000000000001";
         let b = "aaaaaaaa-0000-4000-8000-000000000002";
         fs::create_dir_all(c.join("projects/-p")).unwrap();
-        for id in [a, b] {
-            fs::create_dir_all(c.join("file-history").join(id)).unwrap();
-            fs::write(c.join("file-history").join(id).join("f"), "xy").unwrap();
-            age(&c.join("file-history").join(id).join("f"), 3 * 24 * 3600);
-            age(&c.join("file-history").join(id), 3 * 24 * 3600);
-        }
-        let found = find_orphans(c);
-        assert_eq!(found.len(), 2);
+        fs::write(c.join(format!("projects/-p/{ID}.jsonl")), "x").unwrap();
+        leftover(c, "projects/-p", a, 4);
+        leftover(c, "file-history", a, 3);
+        leftover(c, "session-env", b, 2);
+        leftover(c, "file-history", ID, 5); // has a transcript: not a leftover
+        // Changed just now: kept for a day, as `find_orphans` does.
+        fs::create_dir_all(c.join("tasks").join(b)).unwrap();
 
-        // Session `b` gets its transcript back before the delete runs.
-        fs::write(c.join(format!("projects/-p/{b}.jsonl")), "").unwrap();
-        let report = delete_orphans(c, &found);
+        let found = find_leftovers(c);
+        let ids: Vec<&str> = found.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(ids, [a, b]);
+        // The same paths as `find_orphans`, nothing more or less.
+        let paths: Vec<PathBuf> = found
+            .iter()
+            .flat_map(|l| l.parts.iter().map(|o| o.path.clone()))
+            .collect();
+        let mut orphans: Vec<PathBuf> = find_orphans(c).into_iter().map(|o| o.path).collect();
+        orphans.sort();
+        let mut sorted = paths.clone();
+        sorted.sort();
+        assert_eq!(sorted, orphans);
+
+        assert_eq!(found[0].size(), 7);
+        assert_eq!(found[0].project_dir(c).as_deref(), Some("-p"));
+        assert_eq!(found[1].project_dir(c), None);
+        assert_eq!(found[1].parts.len(), 1);
+        let age = SystemTime::now()
+            .duration_since(found[0].modified())
+            .unwrap()
+            .as_secs();
+        assert!((OLD - 10..=OLD + 10).contains(&age), "{age}");
+        assert_eq!(
+            PartKind::of(c, &found[0].parts[0].path),
+            Some(PartKind::FileHistory)
+        );
+        assert_eq!(
+            PartKind::of(c, &found[0].parts[1].path),
+            Some(PartKind::Projects)
+        );
+        assert_eq!(PartKind::of(c, Path::new("/elsewhere")), None);
+    }
+
+    #[test]
+    fn deletes_only_the_leftovers_asked_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path();
+        let a = "aaaaaaaa-0000-4000-8000-000000000001";
+        let b = "aaaaaaaa-0000-4000-8000-000000000002";
+        leftover(c, "file-history", a, 2);
+        leftover(c, "session-env", a, 1);
+        leftover(c, "file-history", b, 2);
+        let found = find_leftovers(c);
+        let report = delete_leftovers(c, &[&found[0]]);
         assert_eq!(report.removed, 1);
-        assert_eq!(report.freed_bytes, 2);
+        assert_eq!(report.freed_bytes, 3);
+        assert!(report.skipped.is_empty() && report.failed.is_empty());
         assert!(!c.join("file-history").join(a).exists());
+        assert!(!c.join("session-env").join(a).exists());
         assert!(c.join("file-history").join(b).exists());
+    }
 
-        // Paths that were never found as orphans are never removed.
-        let forged = Orphan {
-            path: c.join("projects/-p"),
-            size: 0,
+    #[test]
+    fn leftovers_are_looked_up_again_before_deleting() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path();
+        let ids = [
+            "aaaaaaaa-0000-4000-8000-000000000001",
+            "aaaaaaaa-0000-4000-8000-000000000002",
+            "aaaaaaaa-0000-4000-8000-000000000003",
+            "aaaaaaaa-0000-4000-8000-000000000004",
+        ];
+        fs::create_dir_all(c.join("projects/-p")).unwrap();
+        for id in ids {
+            leftover(c, "file-history", id, 2);
+        }
+        let found = find_leftovers(c);
+        assert_eq!(found.len(), 4);
+        // Between the list and the delete: the second gets its transcript back, the
+        // third is written to.
+        fs::write(c.join(format!("projects/-p/{}.jsonl", ids[1])), "").unwrap();
+        fs::write(c.join("file-history").join(ids[2]).join("new"), "").unwrap();
+        // The fourth starts running once the first is gone: each session is asked
+        // about right before its turn, not once for all.
+        let first_gone = || !c.join("file-history").join(ids[0]).exists();
+        let all: Vec<&Leftover> = found.iter().collect();
+        let report = delete_leftovers_with(c, &all, |id| id == ids[3] && first_gone());
+        assert_eq!(report.removed, 1);
+        assert_eq!(report.skipped, [ids[1], ids[2], ids[3]]);
+        assert!(!c.join("file-history").join(ids[0]).exists());
+        for id in &ids[1..] {
+            assert!(c.join("file-history").join(id).exists(), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_leftover_never_removes_paths_it_was_not_found_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path();
+        let a = "aaaaaaaa-0000-4000-8000-000000000001";
+        fs::create_dir_all(c.join("projects/-p/memory")).unwrap();
+        leftover(c, "file-history", a, 2);
+        let found = find_leftovers(c);
+
+        // Parts it was not found with: the project directory, a path outside.
+        let outside = tempfile::tempdir().unwrap();
+        let mut forged = found[0].clone();
+        for path in [c.join("projects/-p"), outside.path().to_path_buf()] {
+            forged.parts.push(Orphan {
+                path,
+                size: 0,
+                modified: SystemTime::UNIX_EPOCH,
+            });
+        }
+        // An id that is not a session id.
+        let bad = Leftover {
+            id: "../projects".into(),
+            parts: vec![Orphan {
+                path: c.join("projects"),
+                size: 0,
+                modified: SystemTime::UNIX_EPOCH,
+            }],
         };
-        assert_eq!(delete_orphans(c, &[forged]).removed, 0);
-        assert!(c.join("projects/-p").exists());
+        let report = delete_leftovers(c, &[&forged, &bad]);
+        assert_eq!(report.removed, 1);
+        assert_eq!(report.skipped, ["../projects"]);
+        assert!(!c.join("file-history").join(a).exists());
+        assert!(c.join("projects/-p/memory").exists());
+        assert!(outside.path().exists());
+    }
+
+    #[test]
+    fn a_symlinked_leftover_goes_as_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path();
+        let a = "aaaaaaaa-0000-4000-8000-000000000001";
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("precious"), "keep me").unwrap();
+        fs::create_dir_all(c.join("session-env")).unwrap();
+        let link = c.join("session-env").join(a);
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        age_link(&link, OLD);
+
+        let found = find_leftovers(c);
+        assert_eq!(found.len(), 1);
+        // A link holds nothing of its own.
+        assert_eq!(found[0].size(), 0);
+        let report = delete_leftovers(c, &[&found[0]]);
+        assert_eq!(report.removed, 1);
+        assert!(fs::symlink_metadata(&link).is_err());
+        assert_eq!(
+            fs::read_to_string(outside.path().join("precious")).unwrap(),
+            "keep me"
+        );
     }
 
     #[test]

@@ -523,7 +523,7 @@ impl Lang {
     pub fn will_clean_orphans(self, n: usize, size: &str) -> String {
         match self {
             Lang::Zh => {
-                format!("另有 {n} 项残留（{size}）一并清理：会话记录已不存在，且超过一天没有改动")
+                format!("另有 {n} 个残留（{size}）一并清理：会话记录已不存在，且超过一天没有改动")
             }
             Lang::En => format!(
                 "Also cleaning {n} leftover{} ({size}): their transcripts are gone and nothing changed for a day",
@@ -533,8 +533,99 @@ impl Lang {
     }
     pub fn orphans_report(self, n: usize, freed: &str) -> String {
         match self {
-            Lang::Zh => format!("已清理 {n} 项残留，释放 {freed}"),
+            Lang::Zh => format!("已清理 {n} 个残留，释放 {freed}"),
             Lang::En => format!("Cleaned {n} leftover{}, freed {freed}", plural(n)),
+        }
+    }
+    /// The mark before a leftover's title.
+    pub fn leftover_tag(self) -> &'static str {
+        self.pick("残留", "leftover")
+    }
+    /// Hidden searchable words on leftover rows.
+    pub fn leftover_word(self) -> &'static str {
+        self.pick("残留 leftover", "leftover")
+    }
+    /// After a leftover's title, which is its first prompt.
+    pub fn recalled_mark(self) -> &'static str {
+        self.pick("（来自输入历史）", " (from prompt history)")
+    }
+    /// Title of a leftover without a first prompt in the history.
+    pub fn no_transcript(self) -> &'static str {
+        self.pick("（没有对话记录）", "(no transcript)")
+    }
+    pub fn unknown_project(self) -> &'static str {
+        self.pick("项目未知", "unknown project")
+    }
+    /// In the header of the list by time.
+    pub fn leftovers_hint(self, n: usize) -> String {
+        match self {
+            Lang::Zh => format!("另有 {n} 个残留（Ctrl-S 查看）"),
+            Lang::En => format!("{n} leftover{} (Ctrl-S to see)", plural(n)),
+        }
+    }
+    /// In the header of the list by size, which shows them.
+    pub fn leftovers_listed(self, n: usize, size: &str) -> String {
+        match self {
+            Lang::Zh => format!("含 {n} 个残留（{size}）"),
+            Lang::En => format!("{n} leftover{} ({size})", plural(n)),
+        }
+    }
+    pub fn leftover_refused(self) -> &'static str {
+        self.pick(
+            "残留无法恢复或收藏，只能用 Ctrl-X 删除",
+            "Leftovers cannot be resumed or marked as favorites, only deleted (Ctrl-X)",
+        )
+    }
+    pub fn leftover_reason(self) -> &'static str {
+        self.pick(
+            "残留：这个会话的对话记录已经不在了（手动删除，或被 Claude Code 按 cleanupPeriodDays 自动清理），只剩下面这些数据",
+            "Leftover: this session's transcript is gone (deleted by hand, or by Claude Code's cleanupPeriodDays cleanup); only the data below remains",
+        )
+    }
+    pub fn leftover_parts(self) -> &'static str {
+        self.pick("剩下的数据", "What remains")
+    }
+    pub fn part_label(self, kind: crate::claude::delete::PartKind) -> &'static str {
+        use crate::claude::delete::PartKind;
+        match kind {
+            PartKind::Projects => self.pick(
+                "工具输出和子代理记录",
+                "tool outputs and sub-agent transcripts",
+            ),
+            PartKind::SessionEnv => self.pick("会话环境", "session environment"),
+            PartKind::FileHistory => self.pick("文件快照", "file snapshots"),
+            PartKind::Tasks => self.pick("任务数据", "task data"),
+        }
+    }
+    pub fn first_prompt_label(self, history: &str) -> String {
+        match self {
+            Lang::Zh => format!("第一句输入（来自 {history}）"),
+            Lang::En => format!("First prompt (from {history})"),
+        }
+    }
+    pub fn leftover_delete_hint(self) -> &'static str {
+        self.pick(
+            "无法恢复，按 Ctrl-X 删除",
+            "Cannot be resumed; Ctrl-X deletes it",
+        )
+    }
+    /// Heading of the leftovers after the list of `cck s -l`.
+    pub fn leftovers_section(self, n: usize, size: &str) -> String {
+        match self {
+            Lang::Zh => format!("残留（没有对话记录）· {n} 个 · {size}"),
+            Lang::En => format!("Leftovers (no transcript) · {n} · {size}"),
+        }
+    }
+    pub fn will_delete_leftovers(self, n: usize) -> String {
+        match self {
+            Lang::Zh => format!("将删除 {n} 个残留（没有对话记录）："),
+            Lang::En => format!("About to delete {n} leftover{} (no transcript):", plural(n)),
+        }
+    }
+    pub fn leftover_skipped(self, id: &str) -> String {
+        match self {
+            Lang::Zh => format!("跳过（已不再是残留）：{id}"),
+            Lang::En => format!("Skipped (no longer a leftover): {id}"),
         }
     }
     pub fn became_running(self, id: &str) -> String {

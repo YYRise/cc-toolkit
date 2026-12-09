@@ -60,7 +60,7 @@ pub fn run(model: &mut Model) -> Result<()> {
                 Err(msg) => eprintln!("{msg}"),
                 Ok(numbers) => {
                     let picked: Vec<&Session> = numbers.iter().map(|&n| view[n - 1].1).collect();
-                    match confirm_and_delete(model, &picked)? {
+                    match confirm_and_delete(model, &picked, &[])? {
                         Outcome::Quit => return Ok(()),
                         Outcome::Deleted => model.reload()?,
                         Outcome::Unchanged => {}

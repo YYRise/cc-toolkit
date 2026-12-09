@@ -255,10 +255,14 @@ fn sessions(args: SessionsArgs) -> Result<()> {
     if let Some(query) = &args.search {
         return ui::report::search(&model, query, args.json);
     }
+    // The list, the finder and JSON show leftovers; the menu does not.
+    if !args.menu {
+        model.load_leftovers();
+    }
     if args.json {
         return ui::report::print_json(&model);
     }
-    if model.total() == 0 && !args.all_projects {
+    if model.total() == 0 && model.leftovers.is_empty() && !args.all_projects {
         let dir = config.join("projects").join(encode_project_dir(&cwd));
         eprintln!("{}", lang().no_sessions_here(&dir.display().to_string()));
         std::process::exit(1);
@@ -274,6 +278,10 @@ fn sessions(args: SessionsArgs) -> Result<()> {
     } else if args.menu {
         ui::menu::run(&mut model)
     } else {
+        // Only leftovers: open the list by size, the one that shows them.
+        if model.total() == 0 {
+            model.sort = ui::Sort::Size;
+        }
         ui::fuzzy::run(&mut model)
     }
 }

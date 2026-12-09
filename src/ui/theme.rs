@@ -21,6 +21,8 @@ pub enum Seg {
     Note,
     Title,
     Mark,
+    /// The "leftover" tag of a session whose transcript is gone.
+    Leftover,
 }
 
 const PINK: u8 = 212;
@@ -68,6 +70,7 @@ pub fn seg_style(seg: Seg) -> Style {
         Seg::Mark => Style::default()
             .fg(Color::Green)
             .add_modifier(Modifier::BOLD),
+        Seg::Leftover => fg(214),
     }
 }
 
