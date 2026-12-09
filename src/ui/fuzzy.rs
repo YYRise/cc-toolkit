@@ -361,8 +361,11 @@ const KEY_BINDS: [(&str, Act); 8] = [
 
 /// skim actions bound as they are, in both modes. Typing puts the cursor back on the
 /// first match: skim keeps the cursor's row number, so Enter would open whatever
-/// session the new matches put on that row.
-const SKIM_BINDS: [&str; 1] = ["change:first"];
+/// session the new matches put on that row. Ctrl-A selects every row shown, or
+/// unselects them when all are selected, or inverts a partial selection: to pick a
+/// whole project, filter by its name first. Home still moves to the start of the
+/// query, which skim had on Ctrl-A.
+const SKIM_BINDS: [&str; 2] = ["change:first", "ctrl-a:toggle-all"];
 
 /// Keys bound in a mode: sorting applies to the title list only.
 fn binds(content: bool) -> Vec<String> {
@@ -1114,5 +1117,14 @@ mod tests {
         for content in [false, true] {
             assert_eq!(bound(content, "change"), Some(vec![Action::First]));
         }
+    }
+
+    #[test]
+    fn ctrl_a_toggles_every_row_shown() {
+        for content in [false, true] {
+            assert_eq!(bound(content, "ctrl-a"), Some(vec![Action::ToggleAll]));
+        }
+        // Not one of the keys that close the finder: the list stays open.
+        assert!(KEY_BINDS.iter().all(|(k, _)| *k != "ctrl-a"));
     }
 }

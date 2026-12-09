@@ -76,7 +76,7 @@ Fuzzy finder keys:
 
 | Key | Action |
 |---|---|
-| typing | filter |
+| typing | filter (fuzzy; start a word with `'` to match it exactly, e.g. `'redis`) |
 | ↑ ↓ | move |
 | Enter | resume the highlighted session: runs `claude --resume <id>` in the session's directory; if it is running, switch to its iTerm tab |
 | Ctrl-V | open the highlighted session in a new iTerm tab and keep the list, to open more (also Alt-Enter when iTerm's Option key sends Esc+) |
@@ -86,6 +86,7 @@ Fuzzy finder keys:
 | Ctrl-S | switch between sorting by time and by size; by size, sessions of all projects form one list, largest first |
 | Ctrl-O | mark / unmark the selected sessions as favorites (the highlighted one if none is selected) |
 | Tab | select / unselect (multi-select) |
+| Ctrl-A | select every row shown; when all are selected, unselect them; a partial selection is inverted. Filter first to narrow it down: in the title list, `'shop-api` keeps one project's sessions; without the `'`, fuzzy matching also catches loosely related titles |
 | Ctrl-X | delete the selected sessions, or the highlighted one if none is selected (asks first) |
 | Esc | quit |
 

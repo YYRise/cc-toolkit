@@ -243,16 +243,16 @@ impl Lang {
     pub fn fuzzy_keys(self, content: bool) -> &'static str {
         match (self, content) {
             (Lang::Zh, false) => {
-                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜内容\nTab 多选  Ctrl-O 收藏  Ctrl-X 删除  Ctrl-S 排序  Esc 退出"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜内容\nTab 多选  Ctrl-A 全选  Ctrl-O 收藏  Ctrl-X 删除  Ctrl-S 排序"
             }
             (Lang::Zh, true) => {
-                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜标题\nTab 多选  Ctrl-O 收藏  Ctrl-X 删除  Esc 退出"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜标题\nTab 多选  Ctrl-A 全选  Ctrl-O 收藏  Ctrl-X 删除  Esc 退出"
             }
             (Lang::En, false) => {
-                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T text\nTab select  Ctrl-O favorite  Ctrl-X delete  Ctrl-S sort  Esc quit"
+                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T text\nTab select  Ctrl-A all  Ctrl-O favorite  Ctrl-X delete  Ctrl-S sort"
             }
             (Lang::En, true) => {
-                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T titles\nTab select  Ctrl-O favorite  Ctrl-X delete  Esc quit"
+                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T titles\nTab select  Ctrl-A all  Ctrl-O favorite  Ctrl-X delete  Esc quit"
             }
         }
     }
@@ -823,6 +823,9 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-O  收藏 / 取消收藏；收藏的会话排在最上面。Claude Code 仍会按
           cleanupPeriodDays（默认 30 天）自动清理不活跃的会话，收藏也不例外
   Tab     多选
+  Ctrl-A  全选列表里显示的行；已经全选时取消全选，部分选中时反选。
+          先过滤再全选：搜标题时输入 'shop-api 只留这个项目的会话
+          （词前加 ' 表示精确匹配）
   Ctrl-X  删除选中的会话，先列出清单并询问 [y/N]；运行中的会话不会被删；
           记录已不存在的残留也会列出并一起清理
   Esc     退出",
@@ -838,6 +841,9 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-O  mark / unmark as favorite; favorites are listed first. Claude Code still
           deletes idle sessions after cleanupPeriodDays (default 30), favorites too
   Tab     select several
+  Ctrl-A  select every row shown; when all are selected, unselect them; a partial
+          selection is inverted. Filter first: in the title list 'shop-api keeps
+          one project's sessions (a word starting with ' must match exactly)
   Ctrl-X  delete the selected sessions after listing them and asking [y/N];
           running sessions are never deleted; leftovers of sessions whose
           transcript is gone are listed and cleaned too
