@@ -85,18 +85,31 @@ jobs:
       # gh comes with the runner image, so the job that can write to the
       # repository runs no third-party action.
       - name: Create the draft release
+        # bash with pipefail: an API error below must fail the step.
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # A re-run replaces the files of the draft it made before; a
-          # published release is never changed.
-          if draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
-            if [ "$draft" != true ]; then
+          # published release is never changed. Every release with this tag
+          # counts, drafts included, and a failed lookup stops here instead of
+          # reading as "none yet" and leaving a second draft.
+          found=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag) | .draft')
+          case "$found" in
+            "")
+              gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+                --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+              ;;
+            true)
+              gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+              ;;
+            false)
               echo "::error::$GITHUB_REF_NAME is already published"
               exit 1
-            fi
-            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
-          fi
+              ;;
+            *)
+              echo "::error::more than one release has the tag $GITHUB_REF_NAME"
+              exit 1
+              ;;
+          esac
