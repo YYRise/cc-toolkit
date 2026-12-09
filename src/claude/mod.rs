@@ -1,6 +1,7 @@
 //! Access to Claude Code's local data (`~/.claude` by default).
 
 pub mod delete;
+pub mod history;
 pub mod iterm;
 pub mod jobs;
 pub mod parse;
