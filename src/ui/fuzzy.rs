@@ -23,6 +23,7 @@ use skim::prelude::*;
 use skim::tui::options::TuiLayout;
 use std::fs::File;
 use std::io::BufReader;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::time::SystemTime;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -98,6 +99,9 @@ impl SkimItem for SessionRow {
 
     fn display(&self, ctx: DisplayContext) -> Line<'_> {
         let base = ctx.base_style;
+        // How skim draws a matched char.
+        let matched = base.patch(ctx.matched_style);
+        let matches = ctx.matches.clone();
         let mut width = ctx.container_width;
         if self.tree {
             width = width.saturating_sub(theme::row_prefix().width());
@@ -115,8 +119,12 @@ impl SkimItem for SessionRow {
             }
         }
         // A long title gets shorter rather than pushing the running mark off screen.
-        let ellipsis = Span::styled("…", base);
-        line = shorten_chars(line, self.title_chars, self.fit_chars, width, ellipsis);
+        // A match among the chars cut off colors the ellipsis, so the row still shows
+        // why it matched.
+        line = shorten_chars(line, self.title_chars, self.fit_chars, width, |cut| {
+            let hidden = matched_in(&matches, &self.text, cut);
+            Span::styled("…", if hidden { matched } else { base })
+        });
         if self.tree {
             line.spans.insert(0, theme::row_prefix());
         }
@@ -285,16 +293,16 @@ fn skip_chars(line: Line<'_>, n: usize) -> Line<'_> {
 }
 
 /// Makes the first `fit` chars of `line` fit in `width` columns by cutting chars off
-/// the end of the char range `start..end` and putting `ellipsis` in their place.
-/// Chars after `fit` may still overflow. A line whose first `fit` chars fit comes back
-/// unchanged; when even the whole range is not enough, all of it goes and the line
-/// stays too wide.
+/// the end of the char range `start..end` and putting a one-column ellipsis in their
+/// place, which `ellipsis` makes from the char range it replaces. Chars after `fit`
+/// may still overflow. A line whose first `fit` chars fit comes back unchanged; when
+/// even the whole range is not enough, all of it goes and the line stays too wide.
 fn shorten_chars<'a>(
     line: Line<'a>,
     (start, end): (usize, usize),
     fit: usize,
     width: usize,
-    ellipsis: Span<'a>,
+    ellipsis: impl FnOnce(Range<usize>) -> Span<'a>,
 ) -> Line<'a> {
     let chars: Vec<char> = line.spans.iter().flat_map(|s| s.content.chars()).collect();
     let fit_width: usize = chars[..fit.min(chars.len())]
@@ -306,7 +314,7 @@ fn shorten_chars<'a>(
     if over == 0 || start >= end {
         return line;
     }
-    let need = over + ellipsis.width();
+    let need = over + 1;
     let mut cut = end;
     let mut freed = 0;
     while cut > start && freed < need {
@@ -318,7 +326,7 @@ fn shorten_chars<'a>(
         cut -= 1;
     }
     let mut out = take_chars(line.clone(), cut);
-    out.push_span(ellipsis);
+    out.push_span(ellipsis(cut..end));
     out.spans.extend(skip_chars(line, end).spans);
     out
 }
@@ -721,6 +729,21 @@ fn first_match(matches: &Matches, text: &str) -> usize {
     }
 }
 
+/// Whether a search match falls on a char in `range` of `text`.
+fn matched_in(matches: &Matches, text: &str, range: Range<usize>) -> bool {
+    let chars = |byte: usize| text.get(..byte).map(|head| head.chars().count());
+    let overlaps = |start: usize, end: usize| start < range.end && range.start < end;
+    match matches {
+        Matches::CharIndices(v) => v.iter().any(|i| range.contains(i)),
+        Matches::CharRange(start, end) => overlaps(*start, *end),
+        Matches::ByteRange(start, end) => match (chars(*start), chars(*end)) {
+            (Some(start), Some(end)) => overlaps(start, end),
+            _ => false,
+        },
+        Matches::None => false,
+    }
+}
+
 /// Every user/assistant message of every session on screen, read in parallel.
 /// Sessions keep their list order; messages keep their order inside a session.
 fn content_rows(model: &Model, color: bool) -> Vec<Arc<ContentRow>> {
@@ -1059,7 +1082,7 @@ mod tests {
                 .map(|s| s.content.as_ref())
                 .collect::<String>()
         };
-        let ell = || Span::raw("…");
+        let ell = || |_: Range<usize>| Span::raw("…");
 
         // "Server-side pagination for tables" is chars 7..40; the line is 51 wide.
         let line = Line::from(vec![
@@ -1227,6 +1250,71 @@ mod tests {
         m.sort = Sort::Time;
         let line = shown(&grouped_rows(&m, false)[1], 200);
         assert!(line.ends_with(&running_mark()), "{line}");
+    }
+
+    #[test]
+    fn a_match_cut_off_with_the_title_colors_the_ellipsis() {
+        let m = model(
+            vec![session(
+                1,
+                "shop-api",
+                1,
+                "Server-side pagination for tables",
+            )],
+            Sort::Size,
+        );
+        let row = &sized_rows(&m, false)[0];
+        let text = row.text().into_owned();
+        let at = |word: &str| text[..text.find(word).unwrap()].chars().count();
+        let cyan = Style::default().fg(Color::Cyan);
+        let ellipsis = |matches: Matches, width: usize| -> Option<Style> {
+            let ctx = DisplayContext {
+                score: 0,
+                matches,
+                container_width: width,
+                base_style: Style::default(),
+                matched_style: cyan,
+            };
+            let line = row.display(ctx);
+            let cut = line
+                .spans
+                .iter()
+                .find(|s| s.content == "…")
+                .map(|s| s.style);
+            assert!(line.width() <= width);
+            cut
+        };
+        let (server, tables) = (at("Server"), at("tables"));
+        // 60 columns show "Server-side pagina…": "tables" is cut off.
+        assert_eq!(
+            ellipsis(Matches::CharRange(tables, tables + 6), 60),
+            Some(cyan)
+        );
+        assert_eq!(
+            ellipsis(Matches::CharIndices(vec![tables + 2]), 60),
+            Some(cyan)
+        );
+        // A match still in sight leaves the ellipsis plain.
+        let plain = Some(Style::default());
+        assert_eq!(ellipsis(Matches::CharRange(server, server + 6), 60), plain);
+        assert_eq!(ellipsis(Matches::None, 60), plain);
+        // Nothing cut, no ellipsis.
+        assert_eq!(ellipsis(Matches::CharRange(tables, tables + 6), 200), None);
+    }
+
+    #[test]
+    fn matched_in_reads_every_kind_of_match() {
+        let text = "幂等键 key";
+        assert!(matched_in(&Matches::CharIndices(vec![1, 5]), text, 5..7));
+        assert!(!matched_in(&Matches::CharIndices(vec![1]), text, 2..7));
+        assert!(matched_in(&Matches::CharRange(3, 6), text, 5..7));
+        assert!(!matched_in(&Matches::CharRange(0, 2), text, 2..7));
+        // "键" is bytes 6..9 and char 2.
+        assert!(matched_in(&Matches::ByteRange(6, 9), text, 2..3));
+        assert!(!matched_in(&Matches::ByteRange(0, 6), text, 2..3));
+        // A byte offset inside a char is no match, not a panic.
+        assert!(!matched_in(&Matches::ByteRange(1, 7), text, 0..9));
+        assert!(!matched_in(&Matches::None, text, 0..9));
     }
 
     #[test]
