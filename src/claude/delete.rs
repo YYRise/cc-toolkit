@@ -332,16 +332,18 @@ pub fn find_leftovers(config_dir: &Path) -> Vec<Leftover> {
 pub struct LeftoverReport {
     /// Leftovers whose paths were removed.
     pub removed: usize,
-    /// Leftovers that were no longer leftovers when looked up again: kept.
+    /// Leftovers that were no longer leftovers, or not all of them, when looked up
+    /// again: kept whole.
     pub skipped: Vec<String>,
     pub freed_bytes: u64,
     pub failed: Vec<(PathBuf, String)>,
 }
 
-/// Removes the given leftovers. Each session is looked up again right before its paths
-/// go, so one that came back to life since (its transcript is back, it runs, something
-/// wrote to it) is kept, and only paths found again for it are removed: what a
-/// [`Leftover`] lists is never trusted as such.
+/// Removes the given leftovers, each one whole or not at all. Each session is looked
+/// up again right before its paths go: if any of them is no longer a leftover (its
+/// transcript is back, it runs, something wrote to it), all of them are kept. Paths a
+/// [`Leftover`] was not found with are never removed: what it lists is not trusted
+/// as such.
 pub fn delete_leftovers(config_dir: &Path, leftovers: &[&Leftover]) -> LeftoverReport {
     delete_leftovers_with(config_dir, leftovers, |id| {
         running_session_ids(config_dir).contains(id)
@@ -365,17 +367,14 @@ fn delete_leftovers_with(
             .into_iter()
             .map(|o| o.path)
             .collect();
-        let parts: Vec<&Orphan> = leftover
-            .parts
-            .iter()
-            .filter(|o| still.contains(&o.path))
-            .collect();
-        if parts.is_empty() {
+        let whole =
+            !leftover.parts.is_empty() && leftover.parts.iter().all(|o| still.contains(&o.path));
+        if !whole {
             report.skipped.push(leftover.id.clone());
             continue;
         }
         let mut removed_any = false;
-        for o in parts {
+        for o in &leftover.parts {
             match remove_path(&o.path) {
                 Ok(freed) => {
                     removed_any = true;
@@ -763,11 +762,36 @@ mod tests {
             }],
         };
         let report = delete_leftovers(c, &[&forged, &bad]);
-        assert_eq!(report.removed, 1);
-        assert_eq!(report.skipped, ["../projects"]);
-        assert!(!c.join("file-history").join(a).exists());
+        // Not all of the forged one's paths are leftovers: it is kept whole.
+        assert_eq!(report.removed, 0);
+        assert_eq!(report.skipped, [a, "../projects"]);
+        assert!(c.join("file-history").join(a).exists());
         assert!(c.join("projects/-p/memory").exists());
         assert!(outside.path().exists());
+        // As found, it goes.
+        let report = delete_leftovers(c, &[&found[0]]);
+        assert_eq!(report.removed, 1);
+        assert!(!c.join("file-history").join(a).exists());
+    }
+
+    /// One of a leftover's paths is written to after the list was made: none of its
+    /// paths go, not just that one.
+    #[test]
+    fn a_leftover_written_to_meanwhile_is_kept_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = dir.path();
+        let a = "aaaaaaaa-0000-4000-8000-000000000001";
+        fs::create_dir_all(c.join("projects/-p")).unwrap();
+        leftover(c, "file-history", a, 10);
+        leftover(c, "session-env", a, 10);
+        let found = find_leftovers(c);
+        assert_eq!(found[0].parts.len(), 2);
+        fs::write(c.join("session-env").join(a).join("new"), "").unwrap();
+        let report = delete_leftovers(c, &[&found[0]]);
+        assert_eq!(report.removed, 0);
+        assert_eq!(report.skipped, [a]);
+        assert!(c.join("session-env").join(a).exists());
+        assert!(c.join("file-history").join(a).join("f").exists());
     }
 
     #[test]
