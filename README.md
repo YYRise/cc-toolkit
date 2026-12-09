@@ -83,11 +83,11 @@ Fuzzy finder keys:
 | Ctrl-F | resume as a fork (`--fork-session`): a new session id, the original stays as it was |
 | Ctrl-Y | copy the resume command (`cd <dir> && claude --resume <id>`) to the clipboard |
 | Ctrl-T | switch between searching titles and searching message text |
-| Ctrl-S | switch between sorting by time and by size; by size, sessions of all projects form one list, largest first |
+| Ctrl-S | switch between sorting by time and by size; by size, sessions of all projects form one list, largest first, with leftovers (sessions with no transcript left; see *What gets deleted* below) among them |
 | Ctrl-O | mark / unmark the selected sessions as favorites (the highlighted one if none is selected) |
 | Tab | select / unselect (multi-select) |
 | Ctrl-A | select every row shown; when all are selected, unselect them; a partial selection is inverted. Filter first to narrow it down: in the title list, `'shop-api` keeps one project's sessions; without the `'`, fuzzy matching also catches loosely related titles |
-| Ctrl-X | delete the selected sessions, or the highlighted one if none is selected (asks first) |
+| Ctrl-X | delete the selected sessions and leftovers, or the highlighted one if none is selected (asks first; 10 or more at once, or any favorite among them, asks you to type the count) |
 | Esc | quit |
 
 Resuming replaces `cck` with `claude`, so when Claude Code exits you are back in your shell. If the session's directory no longer exists, it is resumed from the current directory. A running session is not resumed a second time (two processes would write one transcript):
@@ -183,9 +183,22 @@ For a session `<id>` of a project stored in `~/.claude/projects/<project>/`:
 | `file-history/<id>` | file snapshots used for rewinding edits |
 | `tasks/<id>` | task data, if any |
 
-Deletion cannot be undone. Your prompt history (`~/.claude/history.jsonl`) is not touched.
+Deletion cannot be undone. Your prompt history (`~/.claude/history.jsonl`) is not touched, as the confirmation reminds you.
 
-**Leftovers**: when a transcript is gone (deleted by hand, or by Claude Code's own periodic cleanup) but the other paths above remain, a delete lists them in its confirmation and removes them with the same `[y/N]`. Running sessions and leftovers changed within the last day are excluded (a session that has just started may not have written its transcript yet); they are looked up again right before deleting, and only those still matching are removed.
+**Confirmation**: Ctrl-X lists what it is about to delete, then asks, e.g. `Delete 3 sessions (12M in all)? This cannot be undone [y/N]`. With 10 or more at once, or a favorite among them, `y` is not enough: type the count (e.g. `12`). Anything else, Enter included, cancels. Likewise, Ctrl-O lists the favorites and asks before unmarking two or more at once; the default is no.
+
+**Leftovers** are what remains of a session whose transcript is gone (deleted by hand, or by Claude Code's own periodic cleanup) while the other paths above are still there. They cannot be resumed. Where to see them:
+
+- **In the finder, sorted by size (Ctrl-S)**: leftovers are mixed with the sessions by size and tagged *leftover*; sorted by time, the header only counts them.
+  - The preview says why it is a leftover, lists every path that remains with its size, and shows its first prompt.
+  - Each is named by its first prompt in the prompt history, or *(no transcript)* when the history has none.
+  - Each belongs to the project whose `projects/<project>/` directory holds its data, or else to the project the history names. Those of no known project only show with `-a`.
+- **`cck s -l`** lists them after the sessions.
+- **`cck s --json`** adds a `leftovers` array with each one's `id`, `project`, `dir`, `modified`, `size` and `parts`. Their first prompts are left out: the Claude Code plugin feeds this JSON to the model, and a leftover is often a session whose transcript was deleted on purpose.
+
+To delete leftovers, select them (Tab) and press Ctrl-X; the confirmation lists them in a section of their own. Deleting sessions still removes every other leftover with the same answer.
+
+Running sessions are never leftovers, nor is anything changed within the last day (a session that has just started may not have written its transcript yet). Each leftover is looked up again right before deleting, and only the paths it was listed with that still match are removed.
 
 Safety rules: a session is skipped if a live Claude Code process has it open (checked from `~/.claude/sessions/<pid>.json`, again right before deleting); only names that are session UUIDs directly under `projects/<project>/` are accepted; symlinks are removed as links and never followed.
 

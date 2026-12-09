@@ -29,6 +29,11 @@ Each session in `sessions` has: `id`, `title`, `project`, `dir`, `modified`
 Code's `cleanupPeriodDays` cleanup may delete it); search results add `matches` and
 up to three `snippets` (`role`, `text`).
 
+The list also has `leftovers`: data of sessions whose transcript is gone (`id`,
+`project`, `dir`, `modified`, `size`, `parts`; no title or prompt). They cannot be
+resumed or opened; mention them only when the user asks about disk space or cleaning
+up, and point to Ctrl-S, then Ctrl-X, in `cck s` to delete them.
+
 Show the user a short table, not the JSON: the first 8 characters of the id,
 title, project, modified, running/favorite, and for a search the snippet that
 matched. Answer in the user's language.
