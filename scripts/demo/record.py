@@ -72,17 +72,18 @@ SYMBOLS = "/System/Library/Fonts/Apple Symbols.ttf"
 DOWN, CTRL_T, CTRL_S, CTRL_U, ESC = "\x1b[B", "\x14", "\x13", "\x15", "\x1b"
 
 # (keys, seconds the resulting frame stays up; None: no frame)
-# Same steps and timing as the earlier GIFs.
+# One Down: the cursor starts on the first session, and a second Down would stop on a
+# project header, which cannot be selected and keeps the previous preview.
 STORY = {
     "en": [
-        ("", 2.0), (DOWN, 0.8), (DOWN, 0.8), (DOWN, 1.2),
+        ("", 2.0), (DOWN, 1.6),
         ("d", 0.2), ("a", 0.2), ("r", 0.2), ("k", 2.2),
         (CTRL_U, None), (CTRL_T, 1.0),
         ("r", 0.2), ("e", 0.2), ("p", 0.2), ("l", 0.2), ("a", 0.2), ("y", 3.2),
         (CTRL_U, None), (CTRL_T, None), (CTRL_S, 2.56),
     ],
     "zh": [
-        ("", 2.0), (DOWN, 0.8), (DOWN, 0.8), (DOWN, 1.2),
+        ("", 2.0), (DOWN, 1.6),
         ("暗", 0.36), ("色", 2.36),
         (CTRL_U, None), (CTRL_T, 1.0),
         ("第", 0.32), ("一", 0.36), ("次", 3.36),
