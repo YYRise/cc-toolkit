@@ -30,7 +30,8 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// A project header line in `--all-projects` mode. It cannot be selected: Tab and
 /// Ctrl-A skip it, so skim's selection count is a count of sessions. skim draws such
-/// rows dimmed and, with the cursor on one, leaves the preview pane as it was.
+/// rows dimmed and, with the cursor on one, leaves the preview pane as it was. When
+/// the list starts with one, the cursor starts on the row below: see `LOAD_PAST_HEADER`.
 struct HeaderRow {
     /// Searched text: project label and session count.
     text: String,
@@ -381,14 +382,30 @@ const KEY_BINDS: [(&str, Act); 8] = [
 /// query, which skim had on Ctrl-A.
 const SKIM_BINDS: [&str; 2] = ["change:first", "ctrl-a:toggle-all"];
 
-/// Keys bound in a mode: sorting applies to the title list only.
-fn binds(content: bool) -> Vec<String> {
+/// Bound when the list starts with a project header. skim starts the cursor on the
+/// first row, and on a header Enter does nothing and the preview pane stays empty, so
+/// once the list has loaded the cursor moves down onto the first session. Not with a
+/// query, such as one kept from the last list: the first row is then the first match,
+/// and moving down would skip it.
+const LOAD_PAST_HEADER: &str = "load:if-query-empty(down)";
+
+/// Keys bound in a mode: sorting applies to the title list only. `header_first`: the
+/// list starts with a project header.
+fn binds(content: bool, header_first: bool) -> Vec<String> {
     KEY_BINDS
         .iter()
         .filter(|(_, a)| !(content && *a == Act::Sort))
         .map(|(k, _)| format!("{k}:accept({k})"))
         .chain(SKIM_BINDS.iter().map(|b| b.to_string()))
+        .chain(header_first.then(|| LOAD_PAST_HEADER.to_string()))
         .collect()
+}
+
+fn starts_with_header(items: &[Arc<dyn SkimItem>]) -> bool {
+    // Through the `dyn SkimItem`: `as_any` on the `Arc` would give the `Arc` itself.
+    items
+        .first()
+        .is_some_and(|item| (**item).as_any().is::<HeaderRow>())
 }
 
 fn act_of(event: &Event) -> Act {
@@ -448,7 +465,7 @@ pub fn run(model: &mut Model) -> Result<()> {
             .height("100%")
             .prompt(theme::prompt(label))
             .query(query.clone())
-            .bind(binds(content))
+            .bind(binds(content, starts_with_header(&items)))
             .header(if color { header } else { strip_ansi(&header) })
             .selector_icon(theme::POINTER)
             .multi_select_icon(theme::MARKER)
@@ -1149,23 +1166,66 @@ mod tests {
         for (key, _) in KEY_BINDS {
             assert!(skim::binds::parse_key(key).is_ok(), "{key}");
         }
-        assert!(binds(false).contains(&"ctrl-s:accept(ctrl-s)".to_string()));
-        assert!(!binds(true).iter().any(|b| b.starts_with("ctrl-s")));
+        assert!(binds(false, false).contains(&"ctrl-s:accept(ctrl-s)".to_string()));
+        assert!(!binds(true, false).iter().any(|b| b.starts_with("ctrl-s")));
         // Ctrl-D stays skim's "quit": it must never be bound to delete.
         assert!(KEY_BINDS.iter().all(|(k, _)| *k != "ctrl-d"));
     }
 
     /// The actions skim runs for `key` with our binds on top of its own.
-    fn bound(content: bool, key: &str) -> Option<Vec<Action>> {
-        let map = skim::binds::parse_keymaps(binds(content).iter().map(String::as_str));
+    fn bound(content: bool, header_first: bool, key: &str) -> Option<Vec<Action>> {
+        let binds = binds(content, header_first);
+        let map = skim::binds::parse_keymaps(binds.iter().map(String::as_str));
         map.get(&skim::binds::parse_key(key).unwrap()).cloned()
     }
 
     #[test]
     fn typing_puts_the_cursor_on_the_first_match() {
         for content in [false, true] {
-            assert_eq!(bound(content, "change"), Some(vec![Action::First]));
+            for header_first in [false, true] {
+                let first = Some(vec![Action::First]);
+                assert_eq!(bound(content, header_first, "change"), first);
+            }
         }
+    }
+
+    #[test]
+    fn a_list_starting_with_a_header_starts_the_cursor_below_it() {
+        let down = Some(vec![Action::IfQueryEmpty("down".into(), None)]);
+        assert_eq!(bound(false, true, "load"), down);
+        // skim parses the branch only when it runs it: it must be a real action, one
+        // row down.
+        let chain = skim::binds::parse_action_chain("down").unwrap();
+        assert_eq!(chain, vec![Action::Down(1)]);
+        for content in [false, true] {
+            assert_eq!(bound(content, false, "load"), None);
+        }
+
+        let sessions = || {
+            vec![
+                session(1, "a", 10, "t"),
+                session(2, "b", 20, "u"),
+                session(3, "b", 30, "v"),
+            ]
+        };
+        let mut m = model(sessions(), Sort::Time);
+        assert!(starts_with_header(&rows(&m, false)));
+        // Favorites get their own header, first.
+        m.favorites.toggle(&[sessions()[1].id.clone()]);
+        let items = rows(&m, false);
+        assert!(starts_with_header(&items));
+        let (l, one) = (lang(), lang().session_count(1));
+        assert_eq!(
+            shown(&items[0], 80),
+            format!("╭─ {}  {one}", l.favorites_group())
+        );
+        // By size, or in one project, the list starts with a session.
+        m.sort = Sort::Size;
+        assert!(!starts_with_header(&rows(&m, false)));
+        m.sort = Sort::Time;
+        m.all = false;
+        assert!(!starts_with_header(&rows(&m, false)));
+        assert!(!starts_with_header(&[]));
     }
 
     fn session(n: u64, project: &str, size: u64, title: &str) -> Session {
@@ -1346,7 +1406,10 @@ mod tests {
     #[test]
     fn ctrl_a_toggles_every_row_shown() {
         for content in [false, true] {
-            assert_eq!(bound(content, "ctrl-a"), Some(vec![Action::ToggleAll]));
+            assert_eq!(
+                bound(content, false, "ctrl-a"),
+                Some(vec![Action::ToggleAll])
+            );
         }
         // Not one of the keys that close the finder: the list stays open.
         assert!(KEY_BINDS.iter().all(|(k, _)| *k != "ctrl-a"));
