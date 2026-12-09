@@ -13,7 +13,7 @@ English | [简体中文](README.zh-CN.md)
 
 ## Features
 
-- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session. Enter resumes the session in its own directory, or switches to its iTerm tab if it is running; Ctrl-V opens it in a new iTerm tab; Ctrl-X deletes (Tab to select several); Ctrl-S sorts by size to find what takes the most space; Ctrl-O marks favorites, which are listed first.
+- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session. Enter resumes the session in its own directory, or switches to its tmux pane or iTerm / Terminal tab if it is running; Ctrl-V opens it in a new iTerm tab (a new window inside tmux); Ctrl-X deletes (Tab to select several); Ctrl-S sorts by size to find what takes the most space; Ctrl-O marks favorites, which are listed first.
 - **Full-text search** — Ctrl-T switches to searching what you and Claude wrote in every session, with the matching part of each message shown.
 - **Numbered menu** (`--menu`) — pick by number or range (`3 5 10-12`), `/word` to filter. Works in any terminal.
 - **All projects at once** (`--all-projects`) — grouped by project, most recently active first, labelled with each project's real directory.
@@ -78,8 +78,8 @@ Fuzzy finder keys:
 |---|---|
 | typing | filter (fuzzy; start a word with `'` to match it exactly, e.g. `'redis`) |
 | ↑ ↓ | move |
-| Enter | resume the highlighted session: runs `claude --resume <id>` in the session's directory; if it is running, switch to its iTerm tab |
-| Ctrl-V | open the highlighted session in a new iTerm tab and keep the list, to open more (also Alt-Enter when iTerm's Option key sends Esc+) |
+| Enter | resume the highlighted session: runs `claude --resume <id>` in the session's directory; if it is running, switch to its tmux pane or iTerm / Terminal tab |
+| Ctrl-V | open the highlighted session in a new iTerm tab (a new window inside tmux) and keep the list, to open more (also Alt-Enter when iTerm's Option key sends Esc+) |
 | Ctrl-F | resume as a fork (`--fork-session`): a new session id, the original stays as it was |
 | Ctrl-Y | copy the resume command (`cd <dir> && claude --resume <id>`) to the clipboard |
 | Ctrl-T | switch between searching titles and searching message text |
@@ -92,9 +92,10 @@ Fuzzy finder keys:
 
 Resuming replaces `cck` with `claude`, so when Claude Code exits you are back in your shell. If the session's directory no longer exists, it is resumed from the current directory. A running session is not resumed a second time (two processes would write one transcript):
 
-- open in iTerm: switch to its tab (matched by the process's terminal device);
+- running in tmux: go to its pane. Inside the same tmux server, the client cck runs in switches there; otherwise the client showing that tmux session does, and its iTerm or Terminal tab comes to the front. If no client shows the session, cck attaches to it here (`tmux attach-session`); from inside another tmux server, where that would nest tmux, it prints the command to run outside tmux instead;
+- open in iTerm or Terminal: switch to its tab (matched by the process's terminal device);
 - a background session (`claude --bg`): attach to it (`claude attach`);
-- its tab cannot be found (not iTerm, inside tmux, ...): say so and ask whether to resume it here anyway, no by default. Use Ctrl-F to keep the two apart.
+- its tab cannot be found (another terminal app, a tmux server whose socket is not in the usual place, ...): say so and ask whether to resume it here anyway, no by default. Use Ctrl-F to keep the two apart.
 
 Full-text search covers the messages you typed and Claude's replies, not tool output. Matching is by exact substring (case-insensitive unless the query has capitals); several words must all appear.
 
@@ -117,12 +118,12 @@ The plugin has two parts:
 
 | Session | What `--open` does |
 |---|---|
-| running | switch to its iTerm tab; if none has it, fail instead of opening a second copy |
-| running in the background | `claude attach` in a new iTerm tab |
+| running | switch to its tmux pane or iTerm / Terminal tab (a tmux session no terminal shows is attached in a new tab); if none has it, fail instead of opening a second copy |
+| running in the background | `claude attach` in a new iTerm tab or tmux window |
 | not running, of the current directory | print `/resume <id>`; enter it in Claude Code to switch in place |
-| not running, of another directory | `cd <dir> && claude --resume <id>` in a new iTerm tab |
+| not running, of another directory | `cd <dir> && claude --resume <id>` in a new iTerm tab or tmux window |
 
-Claude Code's `/resume` only switches to sessions of its own directory; others can only be opened in a new terminal, hence the last two rows. Outside iTerm the command is copied to the clipboard and printed. If macOS asks whether to allow controlling iTerm, allow it.
+Claude Code's `/resume` only switches to sessions of its own directory; others can only be opened in a new terminal, hence the last two rows. A new tab opens next to cck: inside tmux a new window of its tmux session, in iTerm a new tab. Elsewhere (Terminal cannot open tabs from a script) the command is copied to the clipboard and printed. If macOS asks whether to allow controlling iTerm or Terminal, allow it.
 
 The skill declares `allowed-tools: Bash(cck s:*)`, so `cck s` commands run without asking while the skill is in use; `settings.json` needs no change. That is safe because non-interactive `cck s` only lists, searches and opens sessions; deleting takes Ctrl-X and a confirmation in the finder. In non-interactive `claude -p` runs, also allow the skill itself (`--allowedTools "Skill(cck:cck)"`).
 
@@ -214,7 +215,7 @@ The `--lang zh|en` option overrides `CCK_LANG` for one run. Without either, the 
 
 ## Compatibility
 
-Tested on macOS (arm64) and Linux (Debian 12, arm64) with Claude Code 2.1. If a Claude Code update changes the data format, titles may fall back to the first message; sessions that cannot be read are still listed. Please open an issue if something looks wrong.
+Tested on macOS (arm64) and Linux (Debian 12, arm64) with Claude Code 2.1. On Linux, switching to running sessions and opening new tabs work inside tmux (3.0 or later); elsewhere the command is copied. If a Claude Code update changes the data format, titles may fall back to the first message; sessions that cannot be read are still listed. Please open an issue if something looks wrong.
 
 ## Roadmap
 

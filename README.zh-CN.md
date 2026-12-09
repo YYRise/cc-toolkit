@@ -13,7 +13,7 @@
 
 ## 功能
 
-- **模糊搜索界面**：输入即可搜索标题、ID 和项目名；右侧预览栏显示光标所在会话的前几轮对话。Enter 在会话原来的目录里恢复它，会话正在运行时切换到它所在的 iTerm 标签；Ctrl-V 在新的 iTerm 标签中打开；Ctrl-X 删除（Tab 可以多选）；Ctrl-S 按大小排序，找出最占空间的会话；Ctrl-O 收藏，收藏的会话排在最上面。
+- **模糊搜索界面**：输入即可搜索标题、ID 和项目名；右侧预览栏显示光标所在会话的前几轮对话。Enter 在会话原来的目录里恢复它，会话正在运行时切换到它所在的 tmux 窗格或 iTerm / Terminal 标签；Ctrl-V 在新的 iTerm 标签中打开（在 tmux 里是新窗口）；Ctrl-X 删除（Tab 可以多选）；Ctrl-S 按大小排序，找出最占空间的会话；Ctrl-O 收藏，收藏的会话排在最上面。
 - **全文搜索**：按 Ctrl-T 切换到搜对话内容，在所有会话里搜你和 Claude 说过的话，每条命中显示匹配的那一段。
 - **编号菜单**（`--menu`）：按编号或范围选择（`3 5 10-12`），`/关键词` 过滤，任何终端都能用。
 - **所有项目一起看**（`--all-projects`）：按项目分组，最近活跃的项目排在前面，组标题显示项目的真实目录。
@@ -78,8 +78,8 @@ cck -v                  # 版本号
 |---|---|
 | 直接输入 | 过滤（模糊匹配；词前加 `'` 表示精确匹配，例如 `'redis`） |
 | ↑ ↓ | 移动 |
-| Enter | 恢复光标所在的会话：在会话原来的目录里运行 `claude --resume <id>`；会话正在运行时切换到它所在的 iTerm 标签 |
-| Ctrl-V | 在新的 iTerm 标签中打开光标所在的会话，列表保留，可以接着打开下一个（iTerm 的 Option 键设为 Esc+ 时也可以用 Alt-Enter） |
+| Enter | 恢复光标所在的会话：在会话原来的目录里运行 `claude --resume <id>`；会话正在运行时切换到它所在的 tmux 窗格或 iTerm / Terminal 标签 |
+| Ctrl-V | 在新的 iTerm 标签中打开光标所在的会话（在 tmux 里是新窗口），列表保留，可以接着打开下一个（iTerm 的 Option 键设为 Esc+ 时也可以用 Alt-Enter） |
 | Ctrl-F | 分叉恢复（`--fork-session`）：生成新的会话 ID，原会话保持不变 |
 | Ctrl-Y | 把恢复命令（`cd <目录> && claude --resume <id>`）复制到剪贴板 |
 | Ctrl-T | 在"搜标题"和"搜对话内容"之间切换 |
@@ -96,9 +96,10 @@ cck -v                  # 版本号
 
 恢复时 `cck` 进程会直接换成 `claude`，Claude Code 退出后就回到你的 shell。会话原来的目录已经不存在时，在当前目录恢复。会话正在运行时不会再恢复一份（两个进程会同时写同一个会话记录）：
 
-- 在 iTerm 里打开的：切换到它所在的标签（按进程的终端设备匹配）。
+- 在 tmux 里运行的：切到它所在的窗格。cck 和它在同一个 tmux 服务器里时，切换的是 cck 所在的客户端；否则切换正在显示那个 tmux 会话的客户端，并把这个客户端所在的 iTerm 或 Terminal 标签提到前面。没有客户端在显示它时，在当前终端接入（`tmux attach-session`）；cck 自己在另一个 tmux 服务器里时，接入会嵌套，改为给出命令，让你在 tmux 外运行。
+- 在 iTerm 或 Terminal 里打开的：切换到它所在的标签（按进程的终端设备匹配）。
 - 后台会话（`claude --bg`）：改为接入（`claude attach`）。
-- 找不到它所在的标签（不在 iTerm 中、在 tmux 里等）：先说明情况，再问是否仍在这里恢复，默认不恢复。想让两边互不影响，用 Ctrl-F。
+- 找不到它所在的标签（其他终端软件、socket 不在默认位置的 tmux 服务器等）：先说明情况，再问是否仍在这里恢复，默认不恢复。想让两边互不影响，用 Ctrl-F。
 
 全文搜索只搜你输入的消息和 Claude 的回复，不搜工具输出。按子串精确匹配（查询里没有大写字母时不区分大小写）；输入多个词时，每个词都要出现。
 
@@ -121,12 +122,12 @@ Claude Code 2.1.275 之前的版本分两步：`/plugin marketplace add YYRise/c
 
 | 会话的状态 | `--open` 的做法 |
 |---|---|
-| 正在运行 | 切换到它所在的 iTerm 标签；找不到就报错退出，不会再打开一份 |
-| 后台运行 | 在新的 iTerm 标签中 `claude attach` |
+| 正在运行 | 切换到它所在的 tmux 窗格或 iTerm / Terminal 标签（没有终端在显示它所在的 tmux 会话时，在新标签中接入）；找不到就报错退出，不会再打开一份 |
+| 后台运行 | 在新的 iTerm 标签或 tmux 窗口中 `claude attach` |
 | 没在运行，属于当前目录 | 输出 `/resume <id>`，在 Claude Code 输入框里执行，当前窗口直接切过去 |
-| 没在运行，属于别的目录 | 在新的 iTerm 标签中 `cd <目录> && claude --resume <id>` |
+| 没在运行，属于别的目录 | 在新的 iTerm 标签或 tmux 窗口中 `cd <目录> && claude --resume <id>` |
 
-Claude Code 的 `/resume` 只能切到当前目录的会话，别的目录的会话只能在新终端里打开，所以有后两种区别。不在 iTerm 中时，命令会复制到剪贴板并打印出来。如果 macOS 询问是否允许控制 iTerm，选允许。
+Claude Code 的 `/resume` 只能切到当前目录的会话，别的目录的会话只能在新终端里打开，所以有后两种区别。新标签开在 cck 旁边：在 tmux 里是 cck 所在会话的新窗口，在 iTerm 里是新标签；其他情况（Terminal 无法用脚本打开标签）命令会复制到剪贴板并打印出来。如果 macOS 询问是否允许控制 iTerm 或 Terminal，选允许。
 
 skill 声明了 `allowed-tools: Bash(cck s:*)`：只在这个 skill 用到时，`cck s` 的命令不用每次确认，不需要改 `settings.json`。这样放行是安全的：非交互的 `cck s` 只会列出、搜索和打开会话，删除只能在界面里按 Ctrl-X 并确认。用 `claude -p` 非交互运行时，还要放行 skill 本身（`--allowedTools "Skill(cck:cck)"`）。
 
@@ -218,7 +219,7 @@ Tab 可以多选；按 Ctrl-X 后先列出要做的操作，再询问 `[y/N]`。
 
 ## 兼容性
 
-已在 macOS（arm64）和 Linux（Debian 12，arm64）上配合 Claude Code 2.1 测试。如果 Claude Code 更新后改变了数据格式，标题可能退回显示第一条消息；读不了的会话仍会列出来。发现问题欢迎提 issue。
+已在 macOS（arm64）和 Linux（Debian 12，arm64）上配合 Claude Code 2.1 测试。Linux 上配合 tmux（3.0 或更新版本）使用时，可以切到运行中的会话、在新窗口中打开；不在 tmux 里时，命令会复制到剪贴板。如果 Claude Code 更新后改变了数据格式，标题可能退回显示第一条消息；读不了的会话仍会列出来。发现问题欢迎提 issue。
 
 ## 规划
 

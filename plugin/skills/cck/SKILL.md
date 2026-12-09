@@ -66,10 +66,14 @@ prints:
 
 - `/resume <id>`: the session belongs to this directory. Tell the user to type that
   line into Claude Code; you cannot run slash commands.
-- It opened a new iTerm tab or switched to the tab the session runs in: say so.
-- Not in iTerm: it printed the command (and copied it); give it to the user.
+- It opened a new tab (an iTerm tab, or a tmux window when you run inside tmux), or
+  switched to the tab or tmux pane the session runs in: say so.
+- Neither iTerm nor tmux: it printed the command (and copied it); give it to the
+  user.
 - It failed because the session is running but its tab was not found: tell the
-  user where it runs (pid, terminal) instead of opening it again.
+  user where it runs (pid, terminal) instead of opening it again. If it says the
+  session runs in another tmux server, give the user the command it printed, to
+  run outside tmux.
 
 Never run `claude --resume` or `claude attach` yourself: it would start a nested
 Claude Code inside your shell.
