@@ -443,22 +443,27 @@ fn leftovers_in_the_list_and_in_json() {
         assert!(out.status.success(), "{args:?}");
         String::from_utf8(out.stdout).unwrap()
     };
+    // stdout is a pipe here: first prompts are never printed, in any list.
+    let hidden = "(first prompt not shown: output is not a terminal)";
+    let no_prompts = |out: &str| {
+        for prompt in ["fix the login bug", "notes", "(from prompt history)"] {
+            assert!(!out.contains(prompt), "{prompt:?} in {out}");
+        }
+    };
     // In the project: its own leftover only, after the sessions.
     let out = list(&["s", "-l"]);
     let section = out.find("Leftovers (no transcript) · 1 · ").expect(&out);
     assert!(out.find("title 0").unwrap() < section, "{out}");
-    assert!(
-        out.contains("fix the login bug (from prompt history)"),
-        "{out}"
-    );
-    assert!(!out.contains("notes"), "{out}");
+    let line = out.lines().find(|l| l.contains("aaaaaaaa")).expect(&out);
+    assert!(line.ends_with(hidden), "{out}");
+    assert_eq!(out.matches(hidden).count(), 1, "{out}");
+    no_prompts(&out);
     // Every project: both, the other one under the project the history names.
     let out = list(&["s", "-l", "-a"]);
     assert!(out.contains("Leftovers (no transcript) · 2 · "), "{out}");
-    assert!(
-        out.contains("/w/other  notes (from prompt history)"),
-        "{out}"
-    );
+    assert!(out.contains(&format!("/w/other  {hidden}")), "{out}");
+    assert_eq!(out.matches(hidden).count(), 2, "{out}");
+    no_prompts(&out);
 
     let json = list(&["s", "--json", "-a"]);
     let v: serde_json::Value = serde_json::from_str(&json).unwrap();

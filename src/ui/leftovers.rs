@@ -9,6 +9,7 @@ use crate::claude::session::encode_project_dir;
 use crate::i18n::lang;
 use crate::text::{human_size, pad_left, short_time, truncate};
 use std::collections::HashSet;
+use std::io::{self, IsTerminal};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -107,35 +108,44 @@ pub fn load(model: &Model) -> Vec<LeftoverItem> {
     items
 }
 
-/// `MM-DD HH:MM   SIZE  ID8  project  title`, for `cck s -l` and the delete
-/// confirmation.
-pub fn columns(item: &LeftoverItem, title_width: usize) -> String {
+/// `MM-DD HH:MM   SIZE  ID8  project  title`, for `cck s -l`. Without `show_prompt`
+/// the title is a placeholder, never the first prompt.
+pub fn columns(item: &LeftoverItem, title_width: usize, show_prompt: bool) -> String {
+    let title = if show_prompt {
+        item.title()
+    } else {
+        lang().prompt_not_shown()
+    };
     let mut line = format!(
         "{}  {}  {}  {}  {}",
         short_time(item.modified()),
         pad_left(&human_size(item.size()), 6),
         &item.id()[..8],
         item.project_label(),
-        truncate(item.title(), title_width)
+        truncate(title, title_width)
     );
-    if item.first_prompt.is_some() {
+    if show_prompt && item.first_prompt.is_some() {
         line += lang().recalled_mark();
     }
     line
 }
 
-/// After the session list of `cck s -l`: the leftovers in its scope, if any.
+/// After the session list of `cck s -l`: the leftovers in its scope, if any. Their
+/// first prompts are shown in a terminal only: piped or redirected, a list tends to
+/// end up in files, logs or a model's context, and a leftover is often a session
+/// whose transcript was deleted on purpose.
 pub fn print_section(model: &Model) {
     if model.leftovers.is_empty() {
         return;
     }
+    let show_prompt = io::stdout().is_terminal();
     println!();
     println!(
         "  {}",
         lang().leftovers_section(model.leftovers.len(), &human_size(model.leftover_bytes()))
     );
     for item in &model.leftovers {
-        println!("  {}", columns(item, 60));
+        println!("  {}", columns(item, 60, show_prompt));
     }
 }
 
@@ -280,13 +290,19 @@ pub(super) mod tests {
     fn list_columns() {
         let dir = config();
         let m = model(dir.path(), true);
-        let line = columns(find(&m, A), 60);
+        let line = columns(find(&m, A), 60, true);
         assert!(
             line.contains("aaaaaaaa  /w/app  fix the login bug"),
             "{line}"
         );
         assert!(line.ends_with(lang().recalled_mark()), "{line}");
-        let line = columns(find(&m, C), 60);
+        let line = columns(find(&m, C), 60, true);
         assert!(line.ends_with(lang().no_transcript()), "{line}");
+        // Not for a terminal: a placeholder, whether there is a prompt or not.
+        for id in [A, C] {
+            let line = columns(find(&m, id), 60, false);
+            assert!(line.ends_with(lang().prompt_not_shown()), "{line}");
+            assert!(!line.contains("fix the login bug"), "{line}");
+        }
     }
 }

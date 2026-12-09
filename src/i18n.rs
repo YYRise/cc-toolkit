@@ -545,6 +545,13 @@ impl Lang {
     pub fn no_transcript(self) -> &'static str {
         self.pick("（没有对话记录）", "(no transcript)")
     }
+    /// Title of a leftover in a list that is not printed to a terminal.
+    pub fn prompt_not_shown(self) -> &'static str {
+        self.pick(
+            "（输出不是终端，不显示第一句输入）",
+            "(first prompt not shown: output is not a terminal)",
+        )
+    }
     pub fn unknown_project(self) -> &'static str {
         self.pick("项目未知", "unknown project")
     }
