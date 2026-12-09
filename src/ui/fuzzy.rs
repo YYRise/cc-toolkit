@@ -25,6 +25,7 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::PathBuf;
 use std::time::SystemTime;
+use unicode_width::UnicodeWidthChar;
 
 /// A project header line in `--all-projects` mode. Selecting it does nothing.
 struct HeaderRow {
@@ -72,6 +73,12 @@ struct SessionRow {
     project: String,
     /// Char ranges of the columns in `text`, styled by the theme.
     segs: Vec<(usize, usize, Seg)>,
+    /// Char range of the title in `text`: the column that gets shorter when the row is
+    /// too wide for the list.
+    title_chars: (usize, usize),
+    /// How many leading chars of `text` must fit in the list: through the running
+    /// mark. A favorite's project after it may be cut off; the title matters more.
+    fit_chars: usize,
     /// False when `NO_COLOR` is set.
     color: bool,
     /// Draw the tree line joining the row to its group header (all-projects mode).
@@ -85,6 +92,10 @@ impl SkimItem for SessionRow {
 
     fn display(&self, ctx: DisplayContext) -> Line<'_> {
         let base = ctx.base_style;
+        let mut width = ctx.container_width;
+        if self.tree {
+            width = width.saturating_sub(theme::row_prefix().width());
+        }
         // Let skim highlight the search matches on the full text first: it maps match
         // positions onto this exact string, so it must not be shortened beforehand.
         let mut line = take_chars(ctx.to_line(Cow::Borrowed(&self.text)), self.shown);
@@ -97,6 +108,9 @@ impl SkimItem for SessionRow {
                 });
             }
         }
+        // A long title gets shorter rather than pushing the running mark off screen.
+        let ellipsis = Span::styled("…", base);
+        line = shorten_chars(line, self.title_chars, self.fit_chars, width, ellipsis);
         if self.tree {
             line.spans.insert(0, theme::row_prefix());
         }
@@ -264,6 +278,45 @@ fn skip_chars(line: Line<'_>, n: usize) -> Line<'_> {
     out
 }
 
+/// Makes the first `fit` chars of `line` fit in `width` columns by cutting chars off
+/// the end of the char range `start..end` and putting `ellipsis` in their place.
+/// Chars after `fit` may still overflow. A line whose first `fit` chars fit comes back
+/// unchanged; when even the whole range is not enough, all of it goes and the line
+/// stays too wide.
+fn shorten_chars<'a>(
+    line: Line<'a>,
+    (start, end): (usize, usize),
+    fit: usize,
+    width: usize,
+    ellipsis: Span<'a>,
+) -> Line<'a> {
+    let chars: Vec<char> = line.spans.iter().flat_map(|s| s.content.chars()).collect();
+    let fit_width: usize = chars[..fit.min(chars.len())]
+        .iter()
+        .map(|c| c.width().unwrap_or(0))
+        .sum();
+    let over = fit_width.saturating_sub(width);
+    let end = end.min(chars.len());
+    if over == 0 || start >= end {
+        return line;
+    }
+    let need = over + ellipsis.width();
+    let mut cut = end;
+    let mut freed = 0;
+    while cut > start && freed < need {
+        cut -= 1;
+        freed += chars[cut].width().unwrap_or(0);
+    }
+    // "pagination…", not "pagination …".
+    while cut > start && chars[cut - 1] == ' ' {
+        cut -= 1;
+    }
+    let mut out = take_chars(line.clone(), cut);
+    out.push_span(ellipsis);
+    out.spans.extend(skip_chars(line, end).spans);
+    out
+}
+
 pub(super) fn truncate_chars(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
         Some((i, _)) => format!("{}…", &s[..i]),
@@ -364,8 +417,10 @@ pub fn run(model: &mut Model) -> Result<()> {
             .no_sort(true) // keep project groups and recency order while filtering
             // Message text is long: fuzzy matching would match almost anything.
             .exact(content)
-            // Content rows window the text around the match themselves.
-            .no_hscroll(content)
+            // Rows fit the list themselves (long titles get shorter, message text is
+            // windowed around the match), so skim must not scroll them sideways: that
+            // cut off the time and size columns while typing.
+            .no_hscroll(true)
             .layout(TuiLayout::Reverse)
             .height("100%")
             .prompt(theme::prompt(label))
@@ -794,9 +849,11 @@ fn session_row(
     } else {
         row.push(&title, Seg::Title);
     }
+    let title_chars = (row.chars - title.chars().count(), row.chars);
     if model.is_running(s) {
         row.push(&running_mark(), Seg::Mark);
     }
+    let fit_chars = row.chars;
     if place == ProjectPlace::AfterTitle {
         row.push(&format!("· {}", project_tail(project)), Seg::Note);
     }
@@ -819,6 +876,8 @@ fn session_row(
         title: display_title(s).to_string(),
         project: project.to_string(),
         segs: row.segs,
+        title_chars,
+        fit_chars,
         color,
         tree: model.all && model.sort == Sort::Time,
     })
@@ -954,6 +1013,54 @@ mod tests {
         assert_eq!(cut.spans[0].style, green);
         assert_eq!(skip_chars(line.clone(), 0).spans.len(), 3);
         assert_eq!(skip_chars(line, 99).spans.len(), 0);
+    }
+
+    #[test]
+    fn a_long_title_gets_shorter_and_the_running_mark_stays() {
+        let green = Style::default().fg(Color::Green);
+        let text = |l: &Line| {
+            l.spans
+                .iter()
+                .map(|s| s.content.as_ref())
+                .collect::<String>()
+        };
+        let ell = || Span::raw("…");
+
+        // "Server-side pagination for tables" is chars 7..40; the line is 51 wide.
+        let line = Line::from(vec![
+            Span::raw("12-07  Server-side pagination for tables  "),
+            Span::styled("● running", green),
+        ]);
+        let title = (7, 40);
+        assert_eq!(
+            text(&shorten_chars(line.clone(), title, 51, 51, ell())),
+            text(&line)
+        );
+        let cut = shorten_chars(line.clone(), title, 51, 40, ell());
+        assert_eq!(text(&cut), "12-07  Server-side paginatio…  ● running");
+        assert_eq!(cut.width(), 40);
+        assert_eq!(cut.spans.last().unwrap().style, green);
+        // A cut right after a space drops the space too.
+        let cut = shorten_chars(line.clone(), title, 51, 46, ell());
+        assert_eq!(text(&cut), "12-07  Server-side pagination for…  ● running");
+        // Not enough room even without a title: all of it goes, the line stays wide.
+        assert_eq!(
+            text(&shorten_chars(line.clone(), title, 51, 10, ell())),
+            "12-07  …  ● running"
+        );
+        // Only the first `fit` chars must fit: here through the title, so the mark
+        // after it may overflow and nothing is cut.
+        let cut = shorten_chars(line.clone(), title, 40, 40, ell());
+        assert_eq!(text(&cut), text(&line));
+
+        // CJK chars are two columns wide.
+        let line = Line::from(vec![
+            Span::raw("表格改成服务端分页  "),
+            Span::styled("● 运行中", green),
+        ]);
+        let cut = shorten_chars(line, (0, 9), 16, 20, ell());
+        assert_eq!(text(&cut), "表格改成…  ● 运行中");
+        assert!(cut.width() <= 20);
     }
 
     #[test]
