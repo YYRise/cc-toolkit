@@ -1,0 +1,15 @@
+version: 2
+updates:
+  # The actions in .github/workflows are pinned to commit SHAs; Dependabot
+  # moves the SHA and the version comment after it together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # Skip action releases younger than a week: time for a hijacked release
+    # to be found and pulled before it is proposed here.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
