@@ -359,12 +359,18 @@ const KEY_BINDS: [(&str, Act); 8] = [
     ("ctrl-s", Act::Sort),
 ];
 
+/// skim actions bound as they are, in both modes. Typing puts the cursor back on the
+/// first match: skim keeps the cursor's row number, so Enter would open whatever
+/// session the new matches put on that row.
+const SKIM_BINDS: [&str; 1] = ["change:first"];
+
 /// Keys bound in a mode: sorting applies to the title list only.
 fn binds(content: bool) -> Vec<String> {
     KEY_BINDS
         .iter()
         .filter(|(_, a)| !(content && *a == Act::Sort))
         .map(|(k, _)| format!("{k}:accept({k})"))
+        .chain(SKIM_BINDS.iter().map(|b| b.to_string()))
         .collect()
 }
 
@@ -1095,5 +1101,18 @@ mod tests {
         assert!(!binds(true).iter().any(|b| b.starts_with("ctrl-s")));
         // Ctrl-D stays skim's "quit": it must never be bound to delete.
         assert!(KEY_BINDS.iter().all(|(k, _)| *k != "ctrl-d"));
+    }
+
+    /// The actions skim runs for `key` with our binds on top of its own.
+    fn bound(content: bool, key: &str) -> Option<Vec<Action>> {
+        let map = skim::binds::parse_keymaps(binds(content).iter().map(String::as_str));
+        map.get(&skim::binds::parse_key(key).unwrap()).cloned()
+    }
+
+    #[test]
+    fn typing_puts_the_cursor_on_the_first_match() {
+        for content in [false, true] {
+            assert_eq!(bound(content, "change"), Some(vec![Action::First]));
+        }
     }
 }
