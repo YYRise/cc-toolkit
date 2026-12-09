@@ -25,7 +25,7 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::PathBuf;
 use std::time::SystemTime;
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// A project header line in `--all-projects` mode. It cannot be selected: Tab and
 /// Ctrl-A skip it, so skim's selection count is a count of sessions. skim draws such
@@ -805,30 +805,43 @@ fn grouped_rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
 /// By size: one flat list, largest first. In all-projects mode each row names its
 /// project, since there are no group headers.
 fn sized_rows(model: &Model, color: bool) -> Vec<Arc<dyn SkimItem>> {
-    model
+    let rows: Vec<(&Session, String)> = model
         .ordered()
         .into_iter()
-        .map(|(s, g)| {
+        .map(|(s, g)| (s, project_label(g)))
+        .collect();
+    // As wide as the longest name in it: short names leave the titles more room.
+    let width = rows
+        .iter()
+        .map(|(_, label)| project_tail(label).width())
+        .max()
+        .unwrap_or(0);
+    rows.iter()
+        .map(|(s, label)| {
             let place = if model.all {
-                ProjectPlace::Column
+                ProjectPlace::Column(width)
             } else {
                 ProjectPlace::Hidden
             };
-            session_row(model, s, &project_label(g), place, color)
+            session_row(model, s, label, place, color)
         })
         .collect()
 }
 
-/// Width of the project column in the by-size list.
+/// Widest the project column in the by-size list gets.
 const PROJECT_WIDTH: usize = 16;
+
+/// The running mark in the by-size list, which is for finding what to delete: the
+/// dot alone leaves a long title room. The word stays searchable.
+const RUNNING_DOT: &str = "●";
 
 /// Where a row shows its project's name.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ProjectPlace {
     /// Not shown (only searchable): a header above names the project.
     Hidden,
-    /// A column before the title, for scanning the by-size list.
-    Column,
+    /// A column this wide before the title, for scanning the by-size list.
+    Column(usize),
     /// Dimmed after the title, in the favorites block, where the title matters more.
     AfterTitle,
 }
@@ -847,11 +860,8 @@ fn session_row(
         Seg::Size(s.total_size()),
     );
     row.push(&s.id[..8], Seg::Id);
-    if place == ProjectPlace::Column {
-        row.push(
-            &pad_right(&project_tail(project), PROJECT_WIDTH),
-            Seg::Project,
-        );
+    if let ProjectPlace::Column(width) = place {
+        row.push(&pad_right(&project_tail(project), width), Seg::Project);
     }
     let favorite = model.is_favorite(s);
     if favorite {
@@ -865,21 +875,32 @@ fn session_row(
         row.push(&title, Seg::Title);
     }
     let title_chars = (row.chars - title.chars().count(), row.chars);
-    if model.is_running(s) {
-        row.push(&running_mark(), Seg::Mark);
+    let running = model.is_running(s);
+    let dot = model.sort == Sort::Size;
+    if running {
+        let mark = if dot {
+            RUNNING_DOT.to_string()
+        } else {
+            running_mark()
+        };
+        row.push(&mark, Seg::Mark);
     }
     let fit_chars = row.chars;
     if place == ProjectPlace::AfterTitle {
         row.push(&format!("· {}", project_tail(project)), Seg::Note);
     }
     let shown = row.chars;
-    // Searchable but hidden: the project name (all-projects mode) and the word
-    // "favorite", so typing it narrows the list to favorites.
+    // Searchable but hidden: the project name (all-projects mode), the word
+    // "favorite", so typing it narrows the list to favorites, and "running" where
+    // the mark is only a dot.
     if model.all {
         row.push(project, Seg::Title);
     }
     if favorite {
         row.push(lang().favorite_word(), Seg::Title);
+    }
+    if running && dot {
+        row.push(lang().running(), Seg::Title);
     }
     Arc::new(SessionRow {
         id: s.id.clone(),
@@ -985,7 +1006,6 @@ mod tests {
             "dalveyVault"
         );
         assert_eq!(project_tail("~"), "~");
-        use unicode_width::UnicodeWidthStr;
         assert!(project_tail("~/a/a-very-long-project-name-here").width() <= PROJECT_WIDTH);
     }
 
@@ -1123,6 +1143,104 @@ mod tests {
         for content in [false, true] {
             assert_eq!(bound(content, "change"), Some(vec![Action::First]));
         }
+    }
+
+    fn session(n: u64, project: &str, size: u64, title: &str) -> Session {
+        Session {
+            id: format!("0123abcd-0000-4000-8000-{n:012}"),
+            path: PathBuf::new(),
+            project_dir: project.into(),
+            modified: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 - n),
+            size,
+            extra: 0,
+            title: title.into(),
+            cwd: None,
+        }
+    }
+
+    fn model(sessions: Vec<Session>, sort: Sort) -> Model {
+        Model {
+            config: PathBuf::new(),
+            cwd: PathBuf::new(),
+            all: true,
+            groups: crate::claude::session::group_by_project(sessions),
+            running: Default::default(),
+            sort,
+            favorites: crate::favorites::Favorites::load(std::path::Path::new(
+                "/nonexistent/cck/favorites.json",
+            )),
+            cleanup_days: 30,
+        }
+    }
+
+    /// A row as the list shows it, `width` columns wide, with no match.
+    fn shown(row: &Arc<dyn SkimItem>, width: usize) -> String {
+        let ctx = DisplayContext {
+            score: 0,
+            matches: Matches::None,
+            container_width: width,
+            base_style: Style::default(),
+            matched_style: Style::default(),
+        };
+        row.display(ctx)
+            .spans
+            .iter()
+            .map(|s| s.content.as_ref())
+            .collect()
+    }
+
+    #[test]
+    fn by_size_a_running_session_shows_a_dot_and_its_title_gets_the_room() {
+        let mut m = model(
+            vec![
+                session(1, "shop-api", 3 << 20, "Idempotent order API"),
+                session(
+                    2,
+                    "web-console",
+                    2 << 20,
+                    "Server-side pagination for tables",
+                ),
+                session(3, "notes", 1 << 20, "Weekly report draft"),
+            ],
+            Sort::Size,
+        );
+        m.running.insert(session(1, "", 0, "").id);
+        let rows = sized_rows(&m, false);
+        let line = shown(&rows[0], 200);
+        // The project column is as wide as "web-console", the longest name in it.
+        assert!(
+            line.ends_with("  shop-api     Idempotent order API  ●"),
+            "{line}"
+        );
+        assert!(!line.contains(&running_mark()));
+        // Typing "running" still finds it.
+        assert!(rows[0].text().contains(lang().running()));
+        assert!(!shown(&rows[1], 200).contains('●'));
+        assert!(!rows[1].text().contains(lang().running()));
+
+        // A narrow list cuts the title, not the dot.
+        let line = shown(&rows[0], 50);
+        assert!(line.ends_with("…  ●"), "{line}");
+        assert!(line.width() <= 50, "{line}");
+
+        // By time the mark keeps its word (rows[0] is the project header).
+        m.sort = Sort::Time;
+        let line = shown(&grouped_rows(&m, false)[1], 200);
+        assert!(line.ends_with(&running_mark()), "{line}");
+    }
+
+    #[test]
+    fn the_project_column_is_at_most_sixteen_wide() {
+        let m = model(
+            vec![
+                session(1, "a-very-long-project-name-here", 1, "t"),
+                session(2, "x", 1, "u"),
+            ],
+            Sort::Size,
+        );
+        let line = shown(&sized_rows(&m, false)[1], 200);
+        let pad = " ".repeat(PROJECT_WIDTH - 1);
+        assert!(line.ends_with(&format!("  x{pad}  u")), "{line:?}");
     }
 
     #[test]
