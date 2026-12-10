@@ -399,8 +399,6 @@ fn session_start_hook_warns_about_expiring_favorites() {
     );
 }
 
-/// A directory `config/rel` holding one file of `bytes` bytes, both three days old:
-/// what a session leaves behind once its transcript is gone.
 /// A project directory linked into a disk not mounted: no leftovers are listed, and
 /// the list says why.
 #[test]
@@ -431,6 +429,8 @@ fn leftovers_not_listed_when_a_project_cannot_be_read() {
     );
 }
 
+/// A directory `config/rel` holding one file of `bytes` bytes, both three days old:
+/// what a session leaves behind once its transcript is gone.
 fn leftover(config: &Path, rel: &str, bytes: usize) {
     let path = config.join(rel);
     fs::create_dir_all(&path).unwrap();
