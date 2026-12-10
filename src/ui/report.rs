@@ -54,6 +54,11 @@ struct ListJson<'a> {
     /// In the list only, not in search results.
     #[serde(skip_serializing_if = "Option::is_none")]
     leftovers: Option<Vec<LeftoverJson<'a>>>,
+    /// A directory where transcripts could not be looked for (a link into a disk not
+    /// mounted, say): `leftovers` is then empty for not knowing, not for having none.
+    /// In the list only, and only then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    leftovers_unreadable: Option<String>,
 }
 
 /// Data of a session whose transcript is gone. It cannot be opened. Its first prompt
@@ -138,6 +143,10 @@ pub fn print_json(model: &Model) -> Result<()> {
     let list = ListJson {
         sessions,
         leftovers: Some(leftovers),
+        leftovers_unreadable: model
+            .leftovers_unreadable
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned()),
     };
     println!("{}", serde_json::to_string_pretty(&list)?);
     Ok(())
@@ -182,6 +191,7 @@ pub fn search(model: &Model, query: &str, json: bool) -> Result<()> {
         let list = ListJson {
             sessions,
             leftovers: None,
+            leftovers_unreadable: None,
         };
         println!("{}", serde_json::to_string_pretty(&list)?);
         return Ok(());

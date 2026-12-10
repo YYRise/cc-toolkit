@@ -409,17 +409,37 @@ fn leftovers_not_listed_when_a_project_cannot_be_read() {
     let c = config.path();
     let data = tempfile::tempdir().unwrap();
     leftover(c, "file-history/aaaaaaaa-0000-4000-8000-000000000001", 100);
-    let list = || {
-        let out = cck_with(c, &cwd, data.path(), &["s", "-l", "-a"])
-            .output()
-            .unwrap();
+    let list = |json: bool| {
+        let args: &[&str] = if json {
+            &["s", "-l", "-a", "--json"]
+        } else {
+            &["s", "-l", "-a"]
+        };
+        let out = cck_with(c, &cwd, data.path(), args).output().unwrap();
         assert!(out.status.success());
         String::from_utf8(out.stdout).unwrap()
     };
-    assert!(list().contains("aaaaaaaa"));
+    let json = || serde_json::from_str::<serde_json::Value>(&list(true)).unwrap();
+    assert!(list(false).contains("aaaaaaaa"));
+    let v = json();
+    assert_eq!(
+        v["leftovers"][0]["id"], "aaaaaaaa-0000-4000-8000-000000000001",
+        "{v}"
+    );
+    // Only when transcripts could not be looked for.
+    assert!(v.get("leftovers_unreadable").is_none(), "{v}");
 
     std::os::unix::fs::symlink(c.join("Volumes/ext"), c.join("projects/-w-ext")).unwrap();
-    let out = list();
+    // Empty for not knowing, and the JSON says so.
+    let v = json();
+    assert_eq!(v["leftovers"], serde_json::json!([]), "{v}");
+    assert!(
+        v["leftovers_unreadable"]
+            .as_str()
+            .is_some_and(|p| p.ends_with("/projects/-w-ext")),
+        "{v}"
+    );
+    let out = list(false);
     assert!(!out.contains("aaaaaaaa"), "{out}");
     let last = out.lines().last().unwrap().trim();
     assert!(last.starts_with("Leftovers not listed: "), "{out}");

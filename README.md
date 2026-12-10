@@ -194,7 +194,7 @@ Deletion cannot be undone. Your prompt history (`~/.claude/history.jsonl`) is no
   - Each is named by its first prompt in the prompt history, or *(no transcript)* when the history has none (only its first 64 MiB are read).
   - Each belongs to the project whose `projects/<project>/` directory holds its data, or else to the project the history names. Those of no known project only show with `-a`.
 - **`cck s -l`** lists them after the sessions.
-- **`cck s --json`** adds a `leftovers` array with each one's `id`, `project`, `dir`, `modified`, `size` and `parts`. Their first prompts are left out: the Claude Code plugin feeds this JSON to the model, and a leftover is often a session whose transcript was deleted on purpose. For the same reason `cck s -l` shows them only in a terminal: piped or redirected, each leftover is titled *(first prompt not shown: output is not a terminal)*.
+- **`cck s --json`** adds a `leftovers` array with each one's `id`, `project`, `dir`, `modified`, `size` and `parts`. Their first prompts are left out: the Claude Code plugin feeds this JSON to the model, and a leftover is often a session whose transcript was deleted on purpose. For the same reason `cck s -l` shows them only in a terminal: piped or redirected, each leftover is titled *(first prompt not shown: output is not a terminal)*. When a project directory cannot be read, `leftovers` in the JSON is empty and `leftovers_unreadable` names the directory.
 
 To delete leftovers, select them (Tab, or Ctrl-A for every row shown) and press Ctrl-X; the confirmation lists them in a section of their own. Leftovers go only when selected: deleting a session removes its own paths above, never another session's leftovers.
 
