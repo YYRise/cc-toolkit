@@ -1,4 +1,4 @@
-//! Range selection in the skim lists: Ctrl-Space marks the row under the cursor as
+//! Range selection in the skim lists: Ctrl-L marks the row under the cursor as
 //! the start of a range; pressed again elsewhere, it selects every row from there to
 //! the cursor. Shift-Up and Shift-Down select as they move. Rows are only ever added
 //! to the selection, never taken off it, and rows skim cannot select (group headers)
@@ -40,9 +40,10 @@ pub const BINDS: [&str; 4] = [
     "alt-down:preview-down(1)",
 ];
 
-/// The key that marks the start of a range, then selects it. Terminals send NUL for
-/// Ctrl-Space; crossterm reads NUL as Ctrl and a space.
-pub const RANGE_KEY: &str = "ctrl-space";
+/// The key that marks the start of a range, then selects it. Not Ctrl-L: macOS
+/// takes that to switch input sources by default, and the list never sees it. skim
+/// has Ctrl-L redraw the screen, which a full-screen list does not need.
+pub const RANGE_KEY: &str = "ctrl-l";
 
 fn addr<T: ?Sized>(p: *const T) -> usize {
     p.cast::<()>() as usize
@@ -112,7 +113,7 @@ impl Cursor for ItemList {
     }
 }
 
-/// What Ctrl-Space does with the start of a range.
+/// What Ctrl-L does with the start of a range.
 #[derive(Debug, PartialEq, Eq)]
 enum Press {
     /// Nothing marked yet: the row under the cursor (`Some`) becomes the start; on
@@ -124,7 +125,7 @@ enum Press {
     Lost,
 }
 
-/// Ctrl-Space with `anchor` marked (0: none). `order`: each row's place in the
+/// Ctrl-L with `anchor` marked (0: none). `order`: each row's place in the
 /// input, by address.
 fn press(list: &mut impl Cursor, anchor: usize, order: &HashMap<usize, usize>) -> Press {
     if anchor == 0 {
@@ -193,7 +194,7 @@ fn find(list: &mut impl Cursor, anchor: usize, dir: i32) -> Option<usize> {
     None
 }
 
-/// Adds range selection to skim `options` built for `items`: Ctrl-Space, and typing
+/// Adds range selection to skim `options` built for `items`: Ctrl-L, and typing
 /// forgets the start of a range, since the rows between may no longer be the same.
 /// Also clears the start left by a list shown before.
 pub fn install(options: &mut SkimOptions, items: &[Arc<dyn SkimItem>]) {
@@ -203,7 +204,7 @@ pub fn install(options: &mut SkimOptions, items: &[Arc<dyn SkimItem>]) {
         .enumerate()
         .map(|(i, it)| (addr(Arc::as_ptr(it)), i))
         .collect();
-    let key = skim::binds::parse_key(RANGE_KEY).expect("ctrl-space parses");
+    let key = skim::binds::parse_key(RANGE_KEY).expect("the range key parses");
     let mark = ActionCallback::new_sync(move |app: &mut App| {
         let anchor = ANCHOR.load(Ordering::Relaxed);
         let next = match press(&mut app.item_list, anchor, &order) {
@@ -410,9 +411,7 @@ mod tests {
         }
         let unique: BTreeSet<_> = keys.iter().collect();
         assert_eq!(unique.len(), keys.len());
-        // The terminal sends NUL for Ctrl-Space, which crossterm reads as a space
-        // with Ctrl.
         let k = format!("{:?}", skim::binds::parse_key(RANGE_KEY).unwrap());
-        assert!(k.contains("Char(' ')") && k.contains("CONTROL"), "{k}");
+        assert!(k.contains("Char('l')") && k.contains("CONTROL"), "{k}");
     }
 }

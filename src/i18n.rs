@@ -252,16 +252,16 @@ impl Lang {
     pub fn fuzzy_keys(self, content: bool) -> &'static str {
         match (self, content) {
             (Lang::Zh, false) => {
-                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜内容\nTab 多选  Ctrl-Space 区间  Ctrl-A 全选  Ctrl-O 收藏  Ctrl-X 删除  Ctrl-S 排序"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜内容\nTab 多选  Ctrl-L 区间  Ctrl-A 全选  Ctrl-O 收藏  Ctrl-X 删除  Ctrl-S 排序"
             }
             (Lang::Zh, true) => {
-                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜标题\nTab 多选  Ctrl-Space 区间  Ctrl-A 全选  Ctrl-O 收藏  Ctrl-X 删除  Esc 退出"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜标题\nTab 多选  Ctrl-L 区间  Ctrl-A 全选  Ctrl-O 收藏  Ctrl-X 删除  Esc 退出"
             }
             (Lang::En, false) => {
-                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T text  Ctrl-O fav\nTab select  Ctrl-Space range  Ctrl-A all  Ctrl-X delete  Ctrl-S sort"
+                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T text  Ctrl-O fav\nTab select  Ctrl-L range  Ctrl-A all  Ctrl-X delete  Ctrl-S sort"
             }
             (Lang::En, true) => {
-                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T titles  Ctrl-O fav\nTab select  Ctrl-Space range  Ctrl-A all  Ctrl-X delete  Esc quit"
+                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T titles  Ctrl-O fav\nTab select  Ctrl-L range  Ctrl-A all  Ctrl-X delete  Esc quit"
             }
         }
     }
@@ -747,8 +747,8 @@ impl Lang {
     }
     pub fn tasks_keys(self) -> &'static str {
         self.pick(
-            "Enter 进入  Ctrl-X 停止/移除  Ctrl-Y 复制命令  Ctrl-R 刷新\nTab 多选  Ctrl-Space 区间  Esc 退出",
-            "Enter open  Ctrl-X stop/remove  Ctrl-Y copy command  Ctrl-R refresh\nTab select  Ctrl-Space range  Esc quit",
+            "Enter 进入  Ctrl-X 停止/移除  Ctrl-Y 复制命令  Ctrl-R 刷新\nTab 多选  Ctrl-L 区间  Esc 退出",
+            "Enter open  Ctrl-X stop/remove  Ctrl-Y copy command  Ctrl-R refresh\nTab select  Ctrl-L range  Esc quit",
         )
     }
     pub fn group_jobs(self) -> &'static str {
@@ -988,7 +988,7 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-O  收藏 / 取消收藏；收藏的会话排在最上面。Claude Code 仍会按
           cleanupPeriodDays（默认 30 天）自动清理不活跃的会话，收藏也不例外
   Tab     多选
-  Ctrl-Space  区间选择：在起点按一次（行首出现 ◆），移到终点再按一次，
+  Ctrl-L  区间选择：在起点按一次（行首出现 ◆），移到终点再按一次，
           选中两者之间的所有行；改搜索词后起点作废
   Shift-↑ / Shift-↓  边移动边选中（预览栏滚动改用 Alt-↑ / Alt-↓）
   Ctrl-A  全选列表里显示的行；已经全选时取消全选，部分选中时反选。
@@ -1012,7 +1012,7 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-O  mark / unmark as favorite; favorites are listed first. Claude Code still
           deletes idle sessions after cleanupPeriodDays (default 30), favorites too
   Tab     select several
-  Ctrl-Space  select a range: press it on the first row (marked ◆), move to
+  Ctrl-L  select a range: press it on the first row (marked ◆), move to
           the last and press it again; typing forgets the first row
   Shift-↑ / Shift-↓  select while moving (Alt-↑ / Alt-↓ scroll the preview)
   Ctrl-A  select every row shown; when all are selected, unselect them; a partial
@@ -1037,7 +1037,7 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-Y  复制 Enter 会执行的命令
   Ctrl-R  刷新
   Tab     多选
-  Ctrl-Space  区间选择：在起点按一次，移到终点再按一次
+  Ctrl-L  区间选择：在起点按一次，移到终点再按一次
   Shift-↑ / Shift-↓  边移动边选中（预览栏滚动改用 Alt-↑ / Alt-↓）
   Esc     退出",
             "Keys:
@@ -1047,7 +1047,7 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-Y  copy the command Enter would run
   Ctrl-R  refresh
   Tab     select several
-  Ctrl-Space  select a range: press it on the first row, then on the last
+  Ctrl-L  select a range: press it on the first row, then on the last
   Shift-↑ / Shift-↓  select while moving (Alt-↑ / Alt-↓ scroll the preview)
   Esc     quit",
         )

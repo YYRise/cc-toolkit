@@ -1980,7 +1980,7 @@ mod tests {
             }
         }
         // Each key bound once: no string binding and no closing key takes another's
-        // key, nor Ctrl-Space, which `range::install` binds after the options are built.
+        // key, nor Ctrl-L, which `range::install` binds after the options are built.
         let keys: Vec<String> = binds(false, true)
             .iter()
             .map(|b| b.split(':').next().unwrap().to_string())

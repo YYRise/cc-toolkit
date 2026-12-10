@@ -86,7 +86,7 @@ Fuzzy finder keys:
 | Ctrl-S | switch between sorting by time and by size; by size, sessions of all projects form one list, largest first, with leftovers (sessions with no transcript left; see *What gets deleted* below) among them |
 | Ctrl-O | mark / unmark the selected sessions as favorites (the highlighted one if none is selected) |
 | Tab | select / unselect (multi-select) |
-| Ctrl-Space | select a range: press it on the first row (it gets a ◆), move to the last and press it again; every row in between is selected. Rows already selected stay selected and project headers are skipped. Typing a search forgets the first row |
+| Ctrl-L | select a range: press it on the first row (it gets a ◆), move to the last and press it again; every row in between is selected. Rows already selected stay selected and project headers are skipped. Typing a search forgets the first row |
 | Shift-↑ Shift-↓ | select the row and move, selecting as you go |
 | Alt-↑ Alt-↓ | scroll the preview (skim's Shift-↑ / Shift-↓) |
 | Ctrl-A | select every row shown; when all are selected, unselect them; a partial selection is inverted. Filter first to narrow it down: listing every project (`-a`), `'shop-api` in the title list keeps each session whose title or project path contains shop-api, those of a project named shop-api-v2 too; without the `'`, fuzzy matching also catches loosely related titles. Before you confirm a delete, read the list Ctrl-X shows |
@@ -169,7 +169,7 @@ cck t -l                # print the list and exit
 | Ctrl-Y | copy the `claude attach` command | copy the `tail -f` command |
 | Ctrl-R | refresh | refresh |
 
-Tab selects several rows, Ctrl-Space a range of them and Shift-↑ / Shift-↓ as you move, as in the session list; Ctrl-X lists what it will do and asks `[y/N]` first.
+Tab selects several rows, Ctrl-L a range of them and Shift-↑ / Shift-↓ as you move, as in the session list; Ctrl-X lists what it will do and asks `[y/N]` first.
 
 - **Background sessions** are read from `~/.claude/jobs/<id>/state.json`. `●` means its process is running, `○` that it has exited. Blocked sessions come first; the preview shows what each is waiting for, the suggested reply, the task it started with and its recent activity.
 - **Background commands** are found in the process table: Claude Code runs each one in a shell wrapper and writes its output to a `tasks/<id>.output` file, which the preview tails. A command whose session has exited is marked *orphan*. Only processes with that wrapper are ever signalled, and only after checking again that the pid still belongs to the same process (pids get reused).
