@@ -4,6 +4,7 @@
 
 use super::leftovers::LeftoverItem;
 use super::open::{self, Reach, Went};
+use super::range;
 use super::theme::{self, Seg};
 use super::{
     Heading, Marked, Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset,
@@ -105,37 +106,39 @@ impl SkimItem for SessionRow {
     }
 
     fn display(&self, ctx: DisplayContext) -> Line<'_> {
-        let base = ctx.base_style;
-        // How skim draws a matched char.
-        let matched = base.patch(ctx.matched_style);
-        let matches = ctx.matches.clone();
-        let mut width = ctx.container_width;
-        if self.tree {
-            width = width.saturating_sub(str_width(&theme::row_prefix().content));
-        }
-        // Let skim highlight the search matches on the full text first: it maps match
-        // positions onto this exact string, so it must not be shortened beforehand.
-        let mut line = take_chars(ctx.to_line(Cow::Borrowed(&self.text)), self.shown);
-        if self.color {
-            for &(start, end, seg) in &self.segs {
-                let style = theme::seg_style(seg);
-                // Keep search-match highlighting; color only the unmatched characters.
-                line = restyle_chars(line, start, end, |st| {
-                    if st == base { st.patch(style) } else { st }
-                });
+        range::display(self, ctx, self.color, |ctx| {
+            let base = ctx.base_style;
+            // How skim draws a matched char.
+            let matched = base.patch(ctx.matched_style);
+            let matches = ctx.matches.clone();
+            let mut width = ctx.container_width;
+            if self.tree {
+                width = width.saturating_sub(str_width(&theme::row_prefix().content));
             }
-        }
-        // A long title gets shorter rather than pushing the running mark off screen.
-        // A match among the chars cut off colors the ellipsis, so the row still shows
-        // why it matched.
-        line = shorten_chars(line, self.title_chars, self.fit_chars, width, |cut| {
-            let hidden = matched_in(&matches, &self.text, cut);
-            Span::styled("…", if hidden { matched } else { base })
-        });
-        if self.tree {
-            line.spans.insert(0, theme::row_prefix());
-        }
-        line
+            // Let skim highlight the search matches on the full text first: it maps match
+            // positions onto this exact string, so it must not be shortened beforehand.
+            let mut line = take_chars(ctx.to_line(Cow::Borrowed(&self.text)), self.shown);
+            if self.color {
+                for &(start, end, seg) in &self.segs {
+                    let style = theme::seg_style(seg);
+                    // Keep search-match highlighting; color only the unmatched characters.
+                    line = restyle_chars(line, start, end, |st| {
+                        if st == base { st.patch(style) } else { st }
+                    });
+                }
+            }
+            // A long title gets shorter rather than pushing the running mark off screen.
+            // A match among the chars cut off colors the ellipsis, so the row still shows
+            // why it matched.
+            line = shorten_chars(line, self.title_chars, self.fit_chars, width, |cut| {
+                let hidden = matched_in(&matches, &self.text, cut);
+                Span::styled("…", if hidden { matched } else { base })
+            });
+            if self.tree {
+                line.spans.insert(0, theme::row_prefix());
+            }
+            line
+        })
     }
 
     fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
@@ -412,6 +415,7 @@ fn binds(content: bool, header_first: bool) -> Vec<String> {
         .filter(|(_, a)| !(content && *a == Act::Sort))
         .map(|(k, _)| format!("{k}:accept({k})"))
         .chain(SKIM_BINDS.iter().map(|b| b.to_string()))
+        .chain(range::BINDS.iter().map(|b| b.to_string()))
         .chain(header_first.then(|| PAST_HEADER.to_string()))
         .collect()
 }
@@ -496,7 +500,8 @@ pub fn run(model: &mut Model) -> Result<()> {
             .color(if color { theme::SKIM_COLOR } else { "bw" })
             .preview("")
             .preview_window("right:50%:wrap");
-        let options = builder.build().map_err(|e| anyhow!("skim options: {e}"))?;
+        let mut options = builder.build().map_err(|e| anyhow!("skim options: {e}"))?;
+        range::install(&mut options, &items);
 
         let (tx, rx): (SkimItemSender, SkimItemReceiver) = unbounded();
         tx.send(items).map_err(|e| anyhow!("skim send: {e}"))?;
@@ -734,50 +739,52 @@ impl SkimItem for ContentRow {
     }
 
     fn display(&self, ctx: DisplayContext) -> Line<'_> {
-        let first = first_match(&ctx.matches, &self.text);
-        let width = ctx.container_width;
-        let skip = first.saturating_sub(LEAD);
-        let style = |seg| {
-            if self.color {
-                theme::seg_style(seg)
-            } else {
-                Style::default()
+        range::display(self, ctx, self.color, |ctx| {
+            let first = first_match(&ctx.matches, &self.text);
+            let width = ctx.container_width;
+            let skip = first.saturating_sub(LEAD);
+            let style = |seg| {
+                if self.color {
+                    theme::seg_style(seg)
+                } else {
+                    Style::default()
+                }
+            };
+            let (who, who_style) = match self.role {
+                Role::User => ("user  ", theme::role_style(Role::User, self.color)),
+                Role::Assistant => ("claude", theme::role_style(Role::Assistant, self.color)),
+            };
+            let mut line = Line::from(vec![
+                Span::styled(self.time.clone(), style(Seg::Time)),
+                Span::raw("  "),
+                Span::styled(self.id[..8].to_string(), style(Seg::Id)),
+                Span::raw("  "),
+                Span::styled(who, who_style),
+                Span::raw("  "),
+            ]);
+            if skip > 0 {
+                line.spans.push(Span::raw("…"));
             }
-        };
-        let (who, who_style) = match self.role {
-            Role::User => ("user  ", theme::role_style(Role::User, self.color)),
-            Role::Assistant => ("claude", theme::role_style(Role::Assistant, self.color)),
-        };
-        let mut line = Line::from(vec![
-            Span::styled(self.time.clone(), style(Seg::Time)),
-            Span::raw("  "),
-            Span::styled(self.id[..8].to_string(), style(Seg::Id)),
-            Span::raw("  "),
-            Span::styled(who, who_style),
-            Span::raw("  "),
-        ]);
-        if skip > 0 {
-            line.spans.push(Span::raw("…"));
-        }
-        // Highlight on the full text (see SessionRow::display), then show the window
-        // that fits after the columns above, from a little before the first match.
-        let room = width.saturating_sub(line.spans.iter().map(|s| str_width(&s.content)).sum());
-        let mut used = 0;
-        let fits = self
-            .text
-            .chars()
-            .skip(skip)
-            .take_while(|&c| {
-                used += char_width(c);
-                used <= room
-            })
-            .count();
-        let body = take_chars(
-            skip_chars(ctx.to_line(Cow::Borrowed(&self.text)), skip),
-            fits,
-        );
-        line.spans.extend(body.spans);
-        line
+            // Highlight on the full text (see SessionRow::display), then show the window
+            // that fits after the columns above, from a little before the first match.
+            let room = width.saturating_sub(line.spans.iter().map(|s| str_width(&s.content)).sum());
+            let mut used = 0;
+            let fits = self
+                .text
+                .chars()
+                .skip(skip)
+                .take_while(|&c| {
+                    used += char_width(c);
+                    used <= room
+                })
+                .count();
+            let body = take_chars(
+                skip_chars(ctx.to_line(Cow::Borrowed(&self.text)), skip),
+                fits,
+            );
+            line.spans.extend(body.spans);
+            line
+        })
     }
 
     fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
@@ -919,24 +926,26 @@ impl SkimItem for LeftoverRow {
     }
 
     fn display(&self, ctx: DisplayContext) -> Line<'_> {
-        // As in SessionRow::display: highlight on the full text, color, then shorten
-        // the title; a match among the chars cut off colors the ellipsis.
-        let base = ctx.base_style;
-        let matched = base.patch(ctx.matched_style);
-        let matches = ctx.matches.clone();
-        let width = ctx.container_width;
-        let mut line = take_chars(ctx.to_line(Cow::Borrowed(&self.text)), self.shown);
-        if self.color {
-            for &(start, end, seg) in &self.segs {
-                let style = theme::seg_style(seg);
-                line = restyle_chars(line, start, end, |st| {
-                    if st == base { st.patch(style) } else { st }
-                });
+        range::display(self, ctx, self.color, |ctx| {
+            // As in SessionRow::display: highlight on the full text, color, then shorten
+            // the title; a match among the chars cut off colors the ellipsis.
+            let base = ctx.base_style;
+            let matched = base.patch(ctx.matched_style);
+            let matches = ctx.matches.clone();
+            let width = ctx.container_width;
+            let mut line = take_chars(ctx.to_line(Cow::Borrowed(&self.text)), self.shown);
+            if self.color {
+                for &(start, end, seg) in &self.segs {
+                    let style = theme::seg_style(seg);
+                    line = restyle_chars(line, start, end, |st| {
+                        if st == base { st.patch(style) } else { st }
+                    });
+                }
             }
-        }
-        shorten_chars(line, self.title_chars, self.fit_chars, width, |cut| {
-            let hidden = matched_in(&matches, &self.text, cut);
-            Span::styled("…", if hidden { matched } else { base })
+            shorten_chars(line, self.title_chars, self.fit_chars, width, |cut| {
+                let hidden = matched_in(&matches, &self.text, cut);
+                Span::styled("…", if hidden { matched } else { base })
+            })
         })
     }
 
@@ -1953,6 +1962,38 @@ mod tests {
         }
         // Not one of the keys that close the finder: the list stays open.
         assert!(KEY_BINDS.iter().all(|(k, _)| *k != "ctrl-a"));
+    }
+
+    #[test]
+    fn range_keys_select_and_the_preview_scrolls_with_alt() {
+        for content in [false, true] {
+            for (key, acts) in [
+                (
+                    "shift-down",
+                    vec![Action::Select, Action::Down(1), Action::Select],
+                ),
+                (
+                    "shift-up",
+                    vec![Action::Select, Action::Up(1), Action::Select],
+                ),
+                ("alt-up", vec![Action::PreviewUp(1)]),
+                ("alt-down", vec![Action::PreviewDown(1)]),
+            ] {
+                assert_eq!(bound(content, false, key), Some(acts), "{key}");
+            }
+        }
+        // Each key bound once: no string binding and no closing key takes another's
+        // key, nor Ctrl-L, which `range::install` binds after the options are built.
+        let keys: Vec<String> = binds(false, true)
+            .iter()
+            .map(|b| b.split(':').next().unwrap().to_string())
+            .chain([range::RANGE_KEY.to_string()])
+            .collect();
+        let parsed: HashSet<String> = keys
+            .iter()
+            .map(|k| format!("{:?}", skim::binds::parse_key(k).unwrap()))
+            .collect();
+        assert_eq!(parsed.len(), keys.len(), "{keys:?}");
     }
 
     /// The leftover rows of the fixture in `leftovers::tests`, by size, all projects.

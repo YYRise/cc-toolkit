@@ -3,7 +3,7 @@
 //! stops or removes, Ctrl-Y copies the command, Ctrl-R refreshes.
 
 use super::fuzzy::{restyle_chars, strip_ansi, take_chars, truncate_chars};
-use super::{no_color_unset, project_label_of, prompt, theme, use_color};
+use super::{no_color_unset, project_label_of, prompt, range, theme, use_color};
 use crate::claude::jobs::{self, Job};
 use crate::claude::parse::summarize;
 use crate::claude::resume::{self, claude_bin, shell_quote};
@@ -289,12 +289,14 @@ impl SkimItem for GroupRow {
         Cow::Owned(format!("{}  {}", self.label, self.count))
     }
 
-    fn display(&self, _ctx: DisplayContext) -> Line<'_> {
-        if self.color {
-            theme::group_line(self.label, &self.count)
-        } else {
-            Line::from(format!("╭─ {}  {}", self.label, self.count))
-        }
+    fn display(&self, ctx: DisplayContext) -> Line<'_> {
+        range::display(self, ctx, self.color, |_| {
+            if self.color {
+                theme::group_line(self.label, &self.count)
+            } else {
+                Line::from(format!("╭─ {}  {}", self.label, self.count))
+            }
+        })
     }
 }
 
@@ -311,7 +313,9 @@ impl SkimItem for JobRow {
     }
 
     fn display(&self, ctx: DisplayContext) -> Line<'_> {
-        with_tree(self.row.line(ctx, self.color), self.color)
+        range::display(self, ctx, self.color, |ctx| {
+            with_tree(self.row.line(ctx, self.color), self.color)
+        })
     }
 
     fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
@@ -332,7 +336,9 @@ impl SkimItem for ShellRow {
     }
 
     fn display(&self, ctx: DisplayContext) -> Line<'_> {
-        with_tree(self.row.line(ctx, self.color), self.color)
+        range::display(self, ctx, self.color, |ctx| {
+            with_tree(self.row.line(ctx, self.color), self.color)
+        })
     }
 
     fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
@@ -652,6 +658,7 @@ pub fn run(config: PathBuf, list_only: bool) -> Result<()> {
                 KEY_BINDS
                     .iter()
                     .map(|(k, _)| format!("{k}:accept({k})"))
+                    .chain(range::BINDS.iter().map(|b| b.to_string()))
                     .collect::<Vec<_>>(),
             )
             .header(if color { header } else { strip_ansi(&header) })
@@ -661,7 +668,8 @@ pub fn run(config: PathBuf, list_only: bool) -> Result<()> {
             .color(if color { theme::SKIM_COLOR } else { "bw" })
             .preview("")
             .preview_window("right:50%:wrap");
-        let options = builder.build().map_err(|e| anyhow!("skim options: {e}"))?;
+        let mut options = builder.build().map_err(|e| anyhow!("skim options: {e}"))?;
+        range::install(&mut options, &items);
         let (tx, rx): (SkimItemSender, SkimItemReceiver) = unbounded();
         tx.send(items).map_err(|e| anyhow!("skim send: {e}"))?;
         drop(tx);
