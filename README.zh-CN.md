@@ -58,6 +58,16 @@ echo 'eval "$(cck completions bash)"' >> ~/.bashrc   # bash
 echo 'cck completions fish | source' > ~/.config/fish/completions/cck.fish  # fish
 ```
 
+**Shell 集成**（可选）：程序改不了所在 shell 的当前目录，所以从 `cck s` 的列表恢复会话、退出 Claude 后，shell 回到运行 `cck` 时的目录。加上下面这一行，就会停在该会话的目录。运行所用 shell 的那一行，新开的终端里生效。
+
+```sh
+echo 'eval "$(cck init zsh)"' >> ~/.zshrc                    # zsh
+echo 'eval "$(cck init bash)"' >> ~/.bashrc                  # bash
+echo 'cck init fish | source' >> ~/.config/fish/config.fish  # fish（3.1 及以上）
+```
+
+它定义一个名为 `cck` 的 shell 函数，用 `mktemp` 建一个临时文件（`CCK_CD_FILE`）再运行真正的 cck。只有在当前终端里恢复（Enter）或分叉（Ctrl-F）会话时，cck 才在启动 `claude` 前把会话目录写进这个文件；Claude 退出后，函数 `cd` 过去。切到运行中的会话、在新标签打开、接入后台会话、复制命令都不会改变目录。不加这一行，cck 的行为和以前一样。
+
 ## 用法
 
 ```sh
@@ -78,7 +88,7 @@ cck -v                  # 版本号
 |---|---|
 | 直接输入 | 过滤（模糊匹配；词前加 `'` 表示精确匹配，例如 `'redis`） |
 | ↑ ↓ | 移动 |
-| Enter | 恢复光标所在的会话：在会话原来的目录里运行 `claude --resume <id>`；会话正在运行时切换到它所在的 tmux 窗格或 iTerm / Terminal 标签 |
+| Enter | 恢复光标所在的会话：在会话原来的目录里运行 `claude --resume <id>`；会话正在运行时切换到它所在的 tmux 窗格或 iTerm / Terminal 标签。**有选中的行时，Enter 改为删除选中的行**，和 Ctrl-X 一样先列出清单再询问 |
 | Ctrl-V | 在新的 iTerm 标签中打开光标所在的会话（在 tmux 里是新窗口），列表保留，可以接着打开下一个（iTerm 的 Option 键设为 Esc+ 时也可以用 Alt-Enter） |
 | Ctrl-F | 分叉恢复（`--fork-session`）：生成新的会话 ID，原会话保持不变 |
 | Ctrl-Y | 把恢复命令（`cd <目录> && claude --resume <id>`）复制到剪贴板 |
@@ -132,7 +142,7 @@ Claude Code 2.1.275 之前的版本分两步：`/plugin marketplace add YYRise/c
 
 Claude Code 的 `/resume` 只能切到当前目录的会话，别的目录的会话只能在新终端里打开，所以有后两种区别。新标签开在 cck 旁边：在 tmux 里是 cck 所在会话的新窗口，在 iTerm 里是新标签；其他情况（Terminal 无法用脚本打开标签）命令会复制到剪贴板并打印出来。如果 macOS 询问是否允许控制 iTerm 或 Terminal，选允许。
 
-skill 声明了 `allowed-tools: Bash(cck s:*)`：只在这个 skill 用到时，`cck s` 的命令不用每次确认，不需要改 `settings.json`。这样放行是安全的：非交互的 `cck s` 只会列出、搜索和打开会话，删除只能在界面里按 Ctrl-X 并确认。用 `claude -p` 非交互运行时，还要放行 skill 本身（`--allowedTools "Skill(cck:cck)"`）。
+skill 声明了 `allowed-tools: Bash(cck s:*)`：只在这个 skill 用到时，`cck s` 的命令不用每次确认，不需要改 `settings.json`。这样放行是安全的：非交互的 `cck s` 只会列出、搜索和打开会话，删除只能在界面里按 Ctrl-X（或选中后按 Enter）并确认。用 `claude -p` 非交互运行时，还要放行 skill 本身（`--allowedTools "Skill(cck:cck)"`）。
 
 ![全文搜索：每条命中显示所在会话、说话的一方和匹配的文字](docs/images/content-zh.png)
 

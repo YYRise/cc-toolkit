@@ -4,12 +4,12 @@
 
 use super::leftovers::LeftoverItem;
 use super::open::{self, Reach, Went};
-use super::range;
 use super::theme::{self, Seg};
 use super::{
     Heading, Marked, Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset,
     project_label, project_label_of, prompt, running_mark, toggle_favorites,
 };
+use super::{picked, range};
 use crate::claude::delete::PartKind;
 use crate::claude::parse::{Role, preview_messages};
 use crate::claude::resume::{self, Place};
@@ -431,6 +431,8 @@ fn starts_with_header(items: &[Arc<dyn SkimItem>]) -> bool {
 
 fn act_of(event: &Event) -> Act {
     match event {
+        // Enter with rows selected (see `picked`): as Ctrl-X.
+        Event::Action(Action::Accept(Some(key))) if key == picked::PICKED => Act::Delete,
         Event::Action(Action::Accept(Some(key))) => KEY_BINDS
             .iter()
             .find(|(k, _)| k == key)
@@ -502,6 +504,7 @@ pub fn run(model: &mut Model) -> Result<()> {
             .preview_window("right:50%:wrap");
         let mut options = builder.build().map_err(|e| anyhow!("skim options: {e}"))?;
         range::install(&mut options, &items);
+        picked::install(&mut options);
 
         let (tx, rx): (SkimItemSender, SkimItemReceiver) = unbounded();
         tx.send(items).map_err(|e| anyhow!("skim send: {e}"))?;
@@ -603,6 +606,10 @@ pub fn run(model: &mut Model) -> Result<()> {
                     eprintln!("{}", l.dir_missing(dir));
                 }
                 eprintln!("{}", l.resuming(&cmd));
+                // Under the shell function of `cck init`, stay there once claude exits.
+                if let Some(dir) = &plan.dir {
+                    resume::tell_shell(dir);
+                }
                 let err = plan.exec();
                 bail!(
                     "{}",
@@ -1601,6 +1608,8 @@ mod tests {
     fn keys_map_to_actions() {
         let accept = |k: Option<&str>| Event::Action(Action::Accept(k.map(String::from)));
         assert_eq!(act_of(&accept(None)), Act::Resume);
+        // Enter closes skim this way when rows are selected.
+        assert_eq!(act_of(&accept(Some(picked::PICKED))), Act::Delete);
         assert_eq!(act_of(&accept(Some("ctrl-f"))), Act::Fork);
         assert_eq!(act_of(&accept(Some("ctrl-y"))), Act::Copy);
         assert_eq!(act_of(&accept(Some("ctrl-x"))), Act::Delete);

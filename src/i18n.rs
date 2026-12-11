@@ -1045,6 +1045,7 @@ Keys of each screen: cck s --help, cck t --help",
             "按键（模糊搜索界面）:
   Enter   恢复光标所在的会话（在会话原来的目录里）；会话正在运行时，切换到它
           所在的 tmux 窗格或 iTerm / Terminal 标签，后台会话则接入（claude attach）
+          有选中的行时，Enter 改为删除选中的行，和 Ctrl-X 一样先列出清单再询问
   Ctrl-V  在新的 iTerm 标签中打开（在 tmux 里是新窗口），列表保留
           （Option 键设为 Esc+ 时也可用 Alt-Enter）
   Ctrl-F  分叉恢复：新的会话 ID，原会话不变
@@ -1069,7 +1070,8 @@ Keys of each screen: cck s --help, cck t --help",
             "Keys (fuzzy finder):
   Enter   resume the highlighted session (in its own directory); if it is running,
           switch to its tmux pane or iTerm / Terminal tab, or attach to it if it
-          runs in the background
+          runs in the background. With rows selected, Enter deletes them instead,
+          listing them and asking first, as Ctrl-X does
   Ctrl-V  open it in a new iTerm tab (a new window inside tmux) and keep the list
           (also Alt-Enter when the Option key sends Esc+)
   Ctrl-F  fork: resume under a new session ID, the original stays unchanged
@@ -1148,6 +1150,40 @@ zsh 需要 .zshrc 里已调用 compinit（oh-my-zsh 等框架会调用）。
 zsh needs compinit in .zshrc (frameworks such as oh-my-zsh run it).
 Descriptions are in the UI language; for another one add --lang,
 e.g. cck --lang zh completions zsh.",
+        )
+    }
+    pub fn help_init(self) -> &'static str {
+        self.pick(
+            "打印 shell 集成：退出从列表恢复的会话后，shell 停在该会话的目录",
+            "Print shell integration: after a session resumed from the list exits, stay in its directory",
+        )
+    }
+    pub fn help_init_shell(self) -> &'static str {
+        self.pick(
+            "为哪种 shell 生成：zsh、bash 或 fish",
+            "The shell to generate it for: zsh, bash or fish",
+        )
+    }
+    /// How to load the function, after the arguments in `cck init --help`.
+    pub fn help_init_install(self) -> &'static str {
+        self.pick(
+            "启用（运行所用 shell 的那一行，新开的终端里生效）:
+  zsh   echo 'eval \"$(cck init zsh)\"' >> ~/.zshrc
+  bash  echo 'eval \"$(cck init bash)\"' >> ~/.bashrc
+  fish  echo 'cck init fish | source' >> ~/.config/fish/config.fish
+
+它定义一个名为 cck 的 shell 函数：在 cck s 的列表里按 Enter（或 Ctrl-F）恢复会话，
+退出 Claude 后，shell 就停在该会话的目录。切到运行中的会话、在新标签打开时不变。
+不加这一行，cck 的行为和以前一样。",
+            "Turn it on (run the line for your shell; new terminals pick it up):
+  zsh   echo 'eval \"$(cck init zsh)\"' >> ~/.zshrc
+  bash  echo 'eval \"$(cck init bash)\"' >> ~/.bashrc
+  fish  echo 'cck init fish | source' >> ~/.config/fish/config.fish
+
+It defines a shell function named cck: when you resume a session from the cck s
+list (Enter or Ctrl-F) and Claude exits, the shell stays in that session's
+directory. Switching to a running session or opening a new tab changes nothing.
+Without this line cck works as before.",
         )
     }
     pub fn help_arguments(self) -> &'static str {

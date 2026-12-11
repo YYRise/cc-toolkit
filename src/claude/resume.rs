@@ -4,7 +4,7 @@ use super::running::Registration;
 use super::session::Session;
 use std::ffi::OsString;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// What to run to resume a session.
@@ -153,15 +153,62 @@ pub fn exec_attach(job: &str) -> io::Error {
     attach_launch(job).exec()
 }
 
-/// Replaces this process with `cmd`. Only returns on failure.
+/// The file the shell function of `cck init` gives cck: written with the directory
+/// of a session resumed in this terminal, it `cd`s there once `claude` exits.
+pub const CD_FILE_VAR: &str = "CCK_CD_FILE";
+
+/// Tells the shell function of `cck init`, if cck runs under it, to go to `dir` once
+/// `claude` exits. Silent when it cannot: resuming must not depend on it.
+pub fn tell_shell(dir: &Path) {
+    if let Some(file) = std::env::var_os(CD_FILE_VAR).filter(|f| !f.is_empty()) {
+        let _ = write_cd_file(Path::new(&file), dir);
+    }
+}
+
+/// Writes `dir` into `file` for the shell function to read, and says whether it did.
+/// The function made `file` (mktemp): only an existing regular file is written, never
+/// created, and a link or a FIFO in its place is left alone. Only an absolute path to
+/// a directory without a newline is written, as the function reads one line and must
+/// not take it for an option to `cd`.
+#[cfg(unix)]
+fn write_cd_file(file: &Path, dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::OpenOptionsExt;
+    let bytes = dir.as_os_str().as_bytes();
+    if !dir.is_absolute() || bytes.contains(&b'\n') || !dir.is_dir() {
+        return false;
+    }
+    // No O_CREAT; O_NONBLOCK so a FIFO cannot hold up the resume.
+    let Ok(mut f) = std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(file)
+    else {
+        return false;
+    };
+    // Truncate only once it is known to be a regular file.
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    f.set_len(0).is_ok() && f.write_all(bytes).is_ok()
+}
+
+#[cfg(not(unix))]
+fn write_cd_file(_file: &Path, _dir: &Path) -> bool {
+    false
+}
+
+/// Replaces this process with `cmd`. Only returns on failure. `claude` and what it
+/// runs do not get `CCK_CD_FILE`: a cck started from there must not write the file.
 #[cfg(unix)]
 pub fn exec(mut cmd: Command) -> io::Error {
     use std::os::unix::process::CommandExt;
-    cmd.exec()
+    cmd.env_remove(CD_FILE_VAR).exec()
 }
 
 #[cfg(not(unix))]
 pub fn exec(mut cmd: Command) -> io::Error {
+    cmd.env_remove(CD_FILE_VAR);
     match cmd.status() {
         Ok(status) => std::process::exit(status.code().unwrap_or(1)),
         Err(e) => e,
@@ -323,5 +370,71 @@ mod tests {
         }
         .exec();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    #[cfg(unix)]
+    mod cd_file {
+        use super::super::write_cd_file;
+        use std::fs;
+
+        #[test]
+        fn writes_the_directory_into_an_existing_file() {
+            let t = tempfile::tempdir().unwrap();
+            let dir = t.path().join("my app");
+            fs::create_dir(&dir).unwrap();
+            let file = t.path().join("cd");
+            fs::write(&file, "old contents, longer than the path").unwrap();
+            assert!(write_cd_file(&file, &dir));
+            assert_eq!(fs::read(&file).unwrap(), dir.as_os_str().as_encoded_bytes());
+        }
+
+        #[test]
+        fn never_creates_the_file() {
+            let t = tempfile::tempdir().unwrap();
+            let file = t.path().join("cd");
+            assert!(!write_cd_file(&file, t.path()));
+            assert!(!file.exists());
+        }
+
+        #[test]
+        fn skips_a_directory_with_a_newline() {
+            let t = tempfile::tempdir().unwrap();
+            let dir = t.path().join("a\nb");
+            fs::create_dir(&dir).unwrap();
+            let file = t.path().join("cd");
+            fs::write(&file, "").unwrap();
+            assert!(!write_cd_file(&file, &dir));
+            assert_eq!(fs::read(&file).unwrap(), b"");
+        }
+
+        #[test]
+        fn skips_a_directory_that_is_gone_or_relative() {
+            let t = tempfile::tempdir().unwrap();
+            let file = t.path().join("cd");
+            fs::write(&file, "").unwrap();
+            assert!(!write_cd_file(&file, &t.path().join("gone")));
+            assert!(!write_cd_file(&file, std::path::Path::new("relative")));
+            assert_eq!(fs::read(&file).unwrap(), b"");
+        }
+
+        #[test]
+        fn leaves_links_fifos_and_directories_alone() {
+            let t = tempfile::tempdir().unwrap();
+            let target = t.path().join("target");
+            fs::write(&target, "keep").unwrap();
+            let link = t.path().join("link");
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(!write_cd_file(&link, t.path()));
+            assert_eq!(fs::read(&target).unwrap(), b"keep");
+
+            let fifo = t.path().join("fifo");
+            let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+            // SAFETY: a valid C string for a path in a fresh temporary directory.
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+            // Returns at once, with no reader: O_NONBLOCK.
+            assert!(!write_cd_file(&fifo, t.path()));
+
+            assert!(!write_cd_file(t.path(), t.path()));
+        }
     }
 }

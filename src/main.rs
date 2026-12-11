@@ -1,6 +1,7 @@
 mod claude;
 mod favorites;
 mod i18n;
+mod init;
 mod text;
 mod ui;
 
@@ -58,6 +59,12 @@ enum PublicCommand {
     Sessions(SessionsArgs),
     Tasks(TasksArgs),
     Completions(CompletionsArgs),
+    Init(InitArgs),
+}
+
+#[derive(clap::Args)]
+struct InitArgs {
+    shell: init::Shell,
 }
 
 #[derive(clap::Args)]
@@ -120,6 +127,10 @@ fn main() -> Result<()> {
             // Localized: descriptions in the script follow the UI language.
             let mut public = public_command(l);
             clap_complete::generate(args.shell, &mut public, "cck", &mut std::io::stdout());
+            Ok(())
+        }
+        Command::Public(PublicCommand::Init(args)) => {
+            print!("{}", init::script(args.shell));
             Ok(())
         }
         Command::Hook(_) => {
@@ -228,6 +239,13 @@ fn localize(root: clap::Command, l: Lang, visible_aliases: bool) -> clap::Comman
             )
             .mut_arg("shell", |a| {
                 a.help(l.help_shell())
+                    .help_heading(l.help_arguments())
+                    .hide_possible_values(true)
+            })
+        })
+        .mut_subcommand("init", |s| {
+            common(s.about(l.help_init()).after_help(l.help_init_install())).mut_arg("shell", |a| {
+                a.help(l.help_init_shell())
                     .help_heading(l.help_arguments())
                     .hide_possible_values(true)
             })

@@ -40,7 +40,7 @@ pub const BINDS: [&str; 4] = [
     "alt-down:preview-down(1)",
 ];
 
-/// The key that marks the start of a range, then selects it. Not Ctrl-L: macOS
+/// The key that marks the start of a range, then selects it. Not Ctrl-Space: macOS
 /// takes that to switch input sources by default, and the list never sees it. skim
 /// has Ctrl-L redraw the screen, which a full-screen list does not need.
 pub const RANGE_KEY: &str = "ctrl-l";

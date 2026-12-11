@@ -5,6 +5,7 @@ pub mod fuzzy;
 pub mod leftovers;
 pub mod menu;
 pub mod open;
+pub mod picked;
 pub mod range;
 pub mod report;
 pub mod tasks;

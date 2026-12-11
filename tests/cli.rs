@@ -618,3 +618,138 @@ fn a_project_with_only_leftovers_lists_them() {
     assert!(stdout.contains("aaaaaaaa"), "{stdout}");
     assert!(stdout.contains("(no transcript)"), "{stdout}");
 }
+
+/// Shells on this machine to check `cck init` with, each with the arguments that
+/// keep the user's startup files out.
+fn shells() -> Vec<(&'static str, Vec<&'static str>)> {
+    let found = |name: &str| {
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .any(|d| d.join(name).is_file())
+    };
+    [
+        ("bash", vec!["--norc", "--noprofile"]),
+        ("zsh", vec!["-f"]),
+        ("fish", vec!["--no-config"]),
+    ]
+    .into_iter()
+    .filter(|(s, _)| found(s))
+    .collect()
+}
+
+fn init_script(shell: &str) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_cck"))
+        .args(["init", shell])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn init_scripts_parse() {
+    for (shell, args) in shells() {
+        let mut child = Command::new(shell)
+            .args(&args)
+            .arg("-n")
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        use std::io::Write;
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(init_script(shell).as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "{shell}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    let bad = Command::new(env!("CARGO_BIN_EXE_cck"))
+        .args(["init", "tcsh"])
+        .output()
+        .unwrap();
+    assert!(!bad.status.success());
+}
+
+/// Runs the `cck init` function in `shell` with a stand-in for cck that writes
+/// `written` (if any) into `CCK_CD_FILE` and exits 3. Returns the shell's output:
+/// the function's status, then the directory it ended in.
+fn run_init_function(
+    shell: &str,
+    args: &[&str],
+    written: Option<&str>,
+    tmp: &Path,
+) -> (String, String) {
+    let bin = tempfile::tempdir().unwrap();
+    let stand_in = bin.path().join("cck");
+    let write = match written {
+        Some(_) => r#"printf '%s' "$CCK_WRITE" > "$CCK_CD_FILE""#,
+        None => ":",
+    };
+    fs::write(&stand_in, format!("#!/bin/sh\n{write}\nexit 3\n")).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run = match shell {
+        "fish" => "cck; echo status=$status; pwd",
+        _ => "cck; echo status=$?; pwd",
+    };
+    let out = Command::new(shell)
+        .args(args)
+        .arg("-c")
+        .arg(format!("{}\n{run}", init_script(shell)))
+        .current_dir(tmp)
+        .env("PATH", path)
+        .env("TMPDIR", tmp.join("t"))
+        .env("CCK_WRITE", written.unwrap_or(""))
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let mut lines = stdout.lines();
+    let status = lines.next().unwrap_or_default().to_string();
+    let dir = lines.next().unwrap_or_default().to_string();
+    (status, dir)
+}
+
+#[test]
+fn init_function_goes_to_the_directory_cck_writes() {
+    for (shell, args) in shells() {
+        let t = tempfile::tempdir().unwrap();
+        let t = t.path().canonicalize().unwrap();
+        fs::create_dir(t.join("t")).unwrap();
+        let target = t.join("my project");
+        fs::create_dir(&target).unwrap();
+
+        let (status, dir) = run_init_function(shell, &args, Some(target.to_str().unwrap()), &t);
+        assert_eq!(status, "status=3", "{shell} keeps cck's exit status");
+        assert_eq!(dir, target.to_str().unwrap(), "{shell}");
+        // The temporary file is gone.
+        assert_eq!(fs::read_dir(t.join("t")).unwrap().count(), 0, "{shell}");
+
+        // Nothing written: the shell stays.
+        let (status, dir) = run_init_function(shell, &args, None, &t);
+        assert_eq!(
+            (status.as_str(), dir.as_str()),
+            ("status=3", t.to_str().unwrap())
+        );
+        assert_eq!(fs::read_dir(t.join("t")).unwrap().count(), 0, "{shell}");
+
+        // The file is read as a path, never run.
+        let hostile = format!("$(touch {0}/pwned); `touch {0}/pwned2`", t.display());
+        let (_, dir) = run_init_function(shell, &args, Some(&hostile), &t);
+        assert_eq!(dir, t.to_str().unwrap(), "{shell}");
+        assert!(
+            !t.join("pwned").exists() && !t.join("pwned2").exists(),
+            "{shell}"
+        );
+    }
+}

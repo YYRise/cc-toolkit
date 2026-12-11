@@ -58,6 +58,16 @@ echo 'eval "$(cck completions bash)"' >> ~/.bashrc   # bash
 echo 'cck completions fish | source' > ~/.config/fish/completions/cck.fish  # fish
 ```
 
+**Shell integration** (optional): a program cannot change its shell's directory, so after you resume a session from the `cck s` list and quit Claude, the shell is back where you ran `cck`. With this line, it stays in the session's directory instead. Run the line for your shell, then open a new terminal.
+
+```sh
+echo 'eval "$(cck init zsh)"' >> ~/.zshrc                    # zsh
+echo 'eval "$(cck init bash)"' >> ~/.bashrc                  # bash
+echo 'cck init fish | source' >> ~/.config/fish/config.fish  # fish (3.1 or later)
+```
+
+It defines a shell function named `cck` that runs the real one with a temporary file (`CCK_CD_FILE`, made by `mktemp`). cck writes the session's directory there just before starting `claude`, only when it resumes (Enter) or forks (Ctrl-F) a session in this terminal; the function then `cd`s there once Claude exits. Switching to a running session, opening a new tab, attaching and copying the command leave the directory alone. Without the line, cck works as before.
+
 ## Usage
 
 ```sh
@@ -78,7 +88,7 @@ Fuzzy finder keys:
 |---|---|
 | typing | filter (fuzzy; start a word with `'` to match it exactly, e.g. `'redis`) |
 | ↑ ↓ | move |
-| Enter | resume the highlighted session: runs `claude --resume <id>` in the session's directory; if it is running, switch to its tmux pane or iTerm / Terminal tab |
+| Enter | resume the highlighted session: runs `claude --resume <id>` in the session's directory; if it is running, switch to its tmux pane or iTerm / Terminal tab. **With rows selected, Enter deletes them instead**, listing them and asking first, as Ctrl-X does |
 | Ctrl-V | open the highlighted session in a new iTerm tab (a new window inside tmux) and keep the list, to open more (also Alt-Enter when iTerm's Option key sends Esc+) |
 | Ctrl-F | resume as a fork (`--fork-session`): a new session id, the original stays as it was |
 | Ctrl-Y | copy the resume command (`cd <dir> && claude --resume <id>`) to the clipboard |
@@ -128,7 +138,7 @@ The plugin has two parts:
 
 Claude Code's `/resume` only switches to sessions of its own directory; others can only be opened in a new terminal, hence the last two rows. A new tab opens next to cck: inside tmux a new window of its tmux session, in iTerm a new tab. Elsewhere (Terminal cannot open tabs from a script) the command is copied to the clipboard and printed. If macOS asks whether to allow controlling iTerm or Terminal, allow it.
 
-The skill declares `allowed-tools: Bash(cck s:*)`, so `cck s` commands run without asking while the skill is in use; `settings.json` needs no change. That is safe because non-interactive `cck s` only lists, searches and opens sessions; deleting takes Ctrl-X and a confirmation in the finder. In non-interactive `claude -p` runs, also allow the skill itself (`--allowedTools "Skill(cck:cck)"`).
+The skill declares `allowed-tools: Bash(cck s:*)`, so `cck s` commands run without asking while the skill is in use; `settings.json` needs no change. That is safe because non-interactive `cck s` only lists, searches and opens sessions; deleting takes Ctrl-X (or Enter with rows selected) and a confirmation in the finder. In non-interactive `claude -p` runs, also allow the skill itself (`--allowedTools "Skill(cck:cck)"`).
 
 ![Full-text search: each match shows the session, the speaker and the matching text](docs/images/content-en.png)
 
