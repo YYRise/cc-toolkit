@@ -252,16 +252,16 @@ impl Lang {
     pub fn fuzzy_keys(self, content: bool) -> &'static str {
         match (self, content) {
             (Lang::Zh, false) => {
-                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜内容  Ctrl-O 收藏\nTab 多选  Ctrl-L 区间  Shift-↑↓ 连选  Ctrl-A 全选  Ctrl-X 删除  Ctrl-S 排序"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜内容  Ctrl-O 收藏\nTab 多选  Ctrl-L/Shift-↑↓ 区间  Ctrl-A 全选  Ctrl-X/Enter 删除  Ctrl-S 排序"
             }
             (Lang::Zh, true) => {
-                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜标题  Ctrl-O 收藏\nTab 多选  Ctrl-L 区间  Shift-↑↓ 连选  Ctrl-A 全选  Ctrl-X 删除  Esc 退出"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜标题  Ctrl-O 收藏\nTab 多选  Ctrl-L/Shift-↑↓ 区间  Ctrl-A 全选  Ctrl-X/Enter 删除  Esc 退出"
             }
             (Lang::En, false) => {
-                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T text  Ctrl-O fav\nTab pick  Ctrl-L range  Shift-↑↓ extend  Ctrl-A all  Ctrl-X delete  Ctrl-S sort"
+                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T text  Ctrl-O fav\nTab select  Ctrl-L/Shift-↑↓ range  Ctrl-A all  Ctrl-X/Enter delete  Ctrl-S sort"
             }
             (Lang::En, true) => {
-                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T titles  Ctrl-O fav\nTab pick  Ctrl-L range  Shift-↑↓ extend  Ctrl-A all  Ctrl-X delete  Esc quit"
+                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T titles  Ctrl-O fav\nTab select  Ctrl-L/Shift-↑↓ range  Ctrl-A all  Ctrl-X/Enter delete  Esc quit"
             }
         }
     }
@@ -813,8 +813,8 @@ impl Lang {
     }
     pub fn tasks_keys(self) -> &'static str {
         self.pick(
-            "Enter 进入  Ctrl-X 停止/移除  Ctrl-Y 复制命令  Ctrl-R 刷新\nTab 多选  Ctrl-L 区间  Shift-↑↓ 连选  Esc 退出",
-            "Enter open  Ctrl-X stop/remove  Ctrl-Y copy command  Ctrl-R refresh\nTab pick  Ctrl-L range  Shift-↑↓ extend  Esc quit",
+            "Enter 进入  Ctrl-X 停止/移除  Ctrl-Y 复制命令  Ctrl-R 刷新\nTab 多选  Ctrl-L/Shift-↑↓ 区间  Esc 退出",
+            "Enter open  Ctrl-X stop/remove  Ctrl-Y copy command  Ctrl-R refresh\nTab select  Ctrl-L/Shift-↑↓ range  Esc quit",
         )
     }
     pub fn group_jobs(self) -> &'static str {
