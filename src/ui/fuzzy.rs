@@ -9,7 +9,7 @@ use super::{
     Heading, Marked, Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset,
     project_label, project_label_of, prompt, running_mark, toggle_favorites,
 };
-use super::{picked, range};
+use super::{hints, picked, range};
 use crate::claude::delete::PartKind;
 use crate::claude::parse::{Role, preview_messages};
 use crate::claude::resume::{self, Place};
@@ -484,7 +484,9 @@ pub fn run(model: &mut Model) -> Result<()> {
             Some(n) => format!("{counts}\n\x1b[1;38;5;214m{n}\x1b[0m"),
             None => counts,
         };
-        let header = theme::header(&model.scope_label(), &counts, l.fuzzy_keys(content));
+        let scope = model.scope_label();
+        let keys = l.fuzzy_keys(content);
+        let header = theme::header(&scope, &counts, keys);
         let label = if content {
             l.content_prompt()
         } else {
@@ -515,6 +517,10 @@ pub fn run(model: &mut Model) -> Result<()> {
         let mut options = builder.build().map_err(|e| anyhow!("skim options: {e}"))?;
         range::install(&mut options, &items);
         picked::install(&mut options);
+        hints::install(&mut options, keys, move |k| {
+            let h = theme::header(&scope, &counts, k);
+            if color { h } else { strip_ansi(&h) }
+        });
 
         let (tx, rx): (SkimItemSender, SkimItemReceiver) = unbounded();
         tx.send(items).map_err(|e| anyhow!("skim send: {e}"))?;

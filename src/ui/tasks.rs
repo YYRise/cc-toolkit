@@ -3,7 +3,7 @@
 //! stops or removes, Ctrl-Y copies the command, Ctrl-R refreshes.
 
 use super::fuzzy::{fit_preview, restyle_chars, strip_ansi, take_chars, truncate_chars};
-use super::{no_color_unset, project_label_of, prompt, range, theme, use_color};
+use super::{hints, no_color_unset, project_label_of, prompt, range, theme, use_color};
 use crate::claude::jobs::{self, Job};
 use crate::claude::parse::summarize;
 use crate::claude::resume::{self, claude_bin, shell_quote};
@@ -663,6 +663,11 @@ pub fn run(config: PathBuf, list_only: bool) -> Result<()> {
             .preview_window("right:50%:wrap");
         let mut options = builder.build().map_err(|e| anyhow!("skim options: {e}"))?;
         range::install(&mut options, &items);
+        let counts = snap.counts();
+        hints::install(&mut options, l.tasks_keys(), move |k| {
+            let h = theme::header(l.tasks_scope(), &counts, k);
+            if color { h } else { strip_ansi(&h) }
+        });
         let (tx, rx): (SkimItemSender, SkimItemReceiver) = unbounded();
         tx.send(items).map_err(|e| anyhow!("skim send: {e}"))?;
         drop(tx);

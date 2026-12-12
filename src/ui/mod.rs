@@ -2,6 +2,7 @@
 //! They share the [`Model`] and the delete confirmation flow.
 
 pub mod fuzzy;
+pub mod hints;
 pub mod leftovers;
 pub mod menu;
 pub mod open;
