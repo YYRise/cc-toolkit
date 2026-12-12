@@ -1,6 +1,6 @@
 [package]
 name = "cck"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2024"
 rust-version = "1.91"
 description = "Claude Code toolkit: manage local sessions and background tasks"
