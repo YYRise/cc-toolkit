@@ -1979,14 +1979,6 @@ mod tests {
     fn range_keys_select_and_the_preview_scrolls_with_alt() {
         for content in [false, true] {
             for (key, acts) in [
-                (
-                    "shift-down",
-                    vec![Action::Select, Action::Down(1), Action::Select],
-                ),
-                (
-                    "shift-up",
-                    vec![Action::Select, Action::Up(1), Action::Select],
-                ),
                 ("alt-up", vec![Action::PreviewUp(1)]),
                 ("alt-down", vec![Action::PreviewDown(1)]),
             ] {
@@ -1999,6 +1991,7 @@ mod tests {
             .iter()
             .map(|b| b.split(':').next().unwrap().to_string())
             .chain([range::RANGE_KEY.to_string()])
+            .chain(range::SHIFT_KEYS.map(String::from))
             .collect();
         let parsed: HashSet<String> = keys
             .iter()

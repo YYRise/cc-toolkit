@@ -1058,7 +1058,9 @@ Keys of each screen: cck s --help, cck t --help",
   Tab     多选
   Ctrl-L  区间选择：在起点按一次（行首出现 ◆），移到终点再按一次，
           选中两者之间的所有行；改搜索词后起点作废
-  Shift-↑ / Shift-↓  边移动边选中（预览栏滚动改用 Alt-↑ / Alt-↓）
+  Shift-↑ / Shift-↓  从第一次按下的行起扩选到光标，反方向按会收回，
+          越过起点就往另一边选；之前选中的行不受影响
+          （预览栏滚动改用 Alt-↑ / Alt-↓）
   Ctrl-A  全选列表里显示的行；已经全选时取消全选，部分选中时反选。
           先过滤再全选：加 -a 时搜标题输入 'shop-api，会留下标题或项目
           路径里含 shop-api 的所有会话，shop-api-v2 这样的项目也在内
@@ -1084,7 +1086,9 @@ Keys of each screen: cck s --help, cck t --help",
   Tab     select several
   Ctrl-L  select a range: press it on the first row (marked ◆), move to
           the last and press it again; typing forgets the first row
-  Shift-↑ / Shift-↓  select while moving (Alt-↑ / Alt-↓ scroll the preview)
+  Shift-↑ / Shift-↓  select from the row first pressed on to the cursor: going
+          back takes rows off, going past that row selects on its other side;
+          rows selected before stay (Alt-↑ / Alt-↓ scroll the preview)
   Ctrl-A  select every row shown; when all are selected, unselect them; a partial
           selection is inverted. Filter first: with -a, 'shop-api in the title
           list keeps each session whose title or project path contains shop-api,
@@ -1108,7 +1112,8 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-R  刷新
   Tab     多选
   Ctrl-L  区间选择：在起点按一次，移到终点再按一次
-  Shift-↑ / Shift-↓  边移动边选中（预览栏滚动改用 Alt-↑ / Alt-↓）
+  Shift-↑ / Shift-↓  从第一次按下的行起扩选，反方向按会收回
+          （预览栏滚动改用 Alt-↑ / Alt-↓）
   Esc     退出",
             "Keys:
   Enter   background session: attach (claude attach); command: follow output (tail -f)
@@ -1118,7 +1123,8 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-R  refresh
   Tab     select several
   Ctrl-L  select a range: press it on the first row, then on the last
-  Shift-↑ / Shift-↓  select while moving (Alt-↑ / Alt-↓ scroll the preview)
+  Shift-↑ / Shift-↓  select from the row first pressed on; going back takes rows
+          off (Alt-↑ / Alt-↓ scroll the preview)
   Esc     quit",
         )
     }
