@@ -407,7 +407,9 @@ pub fn install(options: &mut SkimOptions, items: &[Arc<dyn SkimItem>]) {
         let go = ActionCallback::new_sync(move |app: &mut App| {
             let mut round = round.lock().unwrap_or_else(|e| e.into_inner());
             shift(app, dir, &mut round, &order);
-            Ok(Vec::new())
+            // skim refreshes the preview after its own moves, not after a custom
+            // action's: without this the preview keeps the row the cursor left.
+            Ok(vec![Event::RunPreview])
         });
         let key = skim::binds::parse_key(name).expect("shift keys parse");
         options.keymap.insert(key, vec![Action::Custom(go)]);
