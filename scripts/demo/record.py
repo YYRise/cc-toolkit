@@ -107,6 +107,12 @@ class Screen(pyte.Screen):
         super().__init__(cols, rows)
         self.fd = fd
 
+    def report_device_status(self, mode, **kwargs):
+        # tmux asks private status reports (CSI ? 996 n); answer only the plain ones.
+        if kwargs.get("private"):
+            return
+        return super().report_device_status(mode)
+
     def write_process_input(self, data):
         os.write(self.fd, data.encode())
 

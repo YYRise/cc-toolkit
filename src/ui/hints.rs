@@ -2,8 +2,8 @@
 //!
 //! With the preview pane on the right the header gets about half the terminal, and
 //! skim cuts off what does not fit: a hint line ended in half an entry ("Ctrl").
-//! So each hint line that does not fit is broken between entries (entries are
-//! separated by two spaces and never split), and laid out again whenever the
+//! So when a hint line does not fit, the entries are packed again to the width
+//! (entries are separated by two spaces and never split), and laid out again whenever the
 //! highlighted row changes: after the terminal is resized, the next cursor move
 //! fixes the header.
 
@@ -16,31 +16,35 @@ use skim::tui::{App, Event};
 /// What separates two entries on a hint line.
 const GAP: &str = "  ";
 
-/// `keys` (lines of entries) with each line that is wider than `width` columns
-/// broken between entries. An entry wider than `width` alone keeps its own line.
-/// A `width` of 0 leaves `keys` as it is.
+/// `keys` (lines of entries) laid out to `width` columns. When every line fits,
+/// the lines stay as they are: keys acting on the highlighted session, then the
+/// rest. When one does not, that grouping is given up for fewer lines: all the
+/// entries are packed in order, as many to a line as fit, which leaves the list one
+/// row more in a narrow pane. An entry wider than `width` keeps a line of its own;
+/// a `width` of 0 leaves `keys` as it is.
 pub fn lay_out(keys: &str, width: usize) -> String {
+    if width == 0 || keys.split('\n').all(|line| str_width(line) <= width) {
+        return keys.to_string();
+    }
     let mut lines: Vec<String> = Vec::new();
-    for line in keys.split('\n') {
-        if width == 0 || str_width(line) <= width {
-            lines.push(line.to_string());
-            continue;
+    let mut cur = String::new();
+    for entry in keys
+        .split('\n')
+        .flat_map(|line| line.split(GAP))
+        .filter(|e| !e.is_empty())
+    {
+        if cur.is_empty() {
+            cur = entry.to_string();
+        } else if str_width(&cur) + GAP.len() + str_width(entry) <= width {
+            cur.push_str(GAP);
+            cur.push_str(entry);
+        } else {
+            lines.push(std::mem::take(&mut cur));
+            cur = entry.to_string();
         }
-        let mut cur = String::new();
-        for entry in line.split(GAP).filter(|e| !e.is_empty()) {
-            if cur.is_empty() {
-                cur = entry.to_string();
-            } else if str_width(&cur) + GAP.len() + str_width(entry) <= width {
-                cur.push_str(GAP);
-                cur.push_str(entry);
-            } else {
-                lines.push(std::mem::take(&mut cur));
-                cur = entry.to_string();
-            }
-        }
-        if !cur.is_empty() {
-            lines.push(cur);
-        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
     }
     lines.join("\n")
 }
@@ -180,10 +184,13 @@ mod tests {
     }
 
     #[test]
-    fn a_line_too_wide_breaks_between_entries() {
+    fn a_line_too_wide_packs_every_entry_again() {
         let keys = "aa bb  cc dd  ee\nff";
-        assert_eq!(lay_out(keys, 12), "aa bb  cc dd\nee\nff");
-        assert_eq!(lay_out(keys, 6), "aa bb\ncc dd\nee\nff");
+        // Fits: the two lines stay as they are.
+        assert_eq!(lay_out(keys, 16), keys);
+        // Does not: the entries of both lines are packed together, in order.
+        assert_eq!(lay_out(keys, 12), "aa bb  cc dd\nee  ff");
+        assert_eq!(lay_out(keys, 6), "aa bb\ncc dd\nee  ff");
         // An entry wider than the width keeps its own line, whole.
         assert_eq!(lay_out(keys, 3), "aa bb\ncc dd\nee\nff");
     }
