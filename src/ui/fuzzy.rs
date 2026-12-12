@@ -15,7 +15,9 @@ use crate::claude::parse::{Role, preview_messages};
 use crate::claude::resume::{self, Place};
 use crate::claude::session::Session;
 use crate::i18n::lang;
-use crate::text::{char_width, human_size, pad_left, pad_right, short_time, str_width, truncate};
+use crate::text::{
+    char_width, human_size, pad_left, pad_right, short_time, str_width, truncate, wrap_ansi,
+};
 use anyhow::{Result, anyhow, bail};
 use chrono::{DateTime, Local};
 use ratatui::style::Style;
@@ -141,12 +143,8 @@ impl SkimItem for SessionRow {
         })
     }
 
-    fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
-        if self.color {
-            ItemPreview::AnsiText(self.preview_text())
-        } else {
-            ItemPreview::Text(strip_ansi(&self.preview_text()))
-        }
+    fn preview(&self, ctx: PreviewContext) -> ItemPreview {
+        fit_preview(&self.preview_text(), self.color, &ctx)
     }
 }
 
@@ -238,6 +236,18 @@ pub(super) fn restyle_chars<'a>(
         pos += chars.len();
     }
     out
+}
+
+/// `text` for skim's preview pane, its lines broken to fit (see `wrap_ansi`); without
+/// colors when `color` is false. The pane is `ctx.width` columns with its border, one
+/// column on its left, taken out.
+pub(super) fn fit_preview(text: &str, color: bool, ctx: &PreviewContext) -> ItemPreview {
+    let width = ctx.width.saturating_sub(1);
+    if color {
+        ItemPreview::AnsiText(wrap_ansi(text, width))
+    } else {
+        ItemPreview::Text(wrap_ansi(&strip_ansi(text), width))
+    }
 }
 
 /// Removes SGR color sequences (`ESC [ ... m`), for `NO_COLOR`.
@@ -794,12 +804,8 @@ impl SkimItem for ContentRow {
         })
     }
 
-    fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
-        if self.color {
-            ItemPreview::AnsiText(self.preview_text())
-        } else {
-            ItemPreview::Text(strip_ansi(&self.preview_text()))
-        }
+    fn preview(&self, ctx: PreviewContext) -> ItemPreview {
+        fit_preview(&self.preview_text(), self.color, &ctx)
     }
 }
 
@@ -956,12 +962,8 @@ impl SkimItem for LeftoverRow {
         })
     }
 
-    fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
-        if self.color {
-            ItemPreview::AnsiText(self.preview.clone())
-        } else {
-            ItemPreview::Text(strip_ansi(&self.preview))
-        }
+    fn preview(&self, ctx: PreviewContext) -> ItemPreview {
+        fit_preview(&self.preview, self.color, &ctx)
     }
 }
 

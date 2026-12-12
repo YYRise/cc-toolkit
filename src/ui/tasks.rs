@@ -2,7 +2,7 @@
 //! in the background, in one finder. Enter opens (attach / follow the output), Ctrl-X
 //! stops or removes, Ctrl-Y copies the command, Ctrl-R refreshes.
 
-use super::fuzzy::{restyle_chars, strip_ansi, take_chars, truncate_chars};
+use super::fuzzy::{fit_preview, restyle_chars, strip_ansi, take_chars, truncate_chars};
 use super::{no_color_unset, project_label_of, prompt, range, theme, use_color};
 use crate::claude::jobs::{self, Job};
 use crate::claude::parse::summarize;
@@ -318,8 +318,8 @@ impl SkimItem for JobRow {
         })
     }
 
-    fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
-        preview(job_preview(&self.job, &self.config), self.color)
+    fn preview(&self, ctx: PreviewContext) -> ItemPreview {
+        fit_preview(&job_preview(&self.job, &self.config), self.color, &ctx)
     }
 }
 
@@ -341,10 +341,11 @@ impl SkimItem for ShellRow {
         })
     }
 
-    fn preview(&self, _ctx: PreviewContext) -> ItemPreview {
-        preview(
-            shell_preview(&self.shell, self.title.as_deref()),
+    fn preview(&self, ctx: PreviewContext) -> ItemPreview {
+        fit_preview(
+            &shell_preview(&self.shell, self.title.as_deref()),
             self.color,
+            &ctx,
         )
     }
 }
@@ -359,14 +360,6 @@ fn with_tree(mut line: Line<'_>, color: bool) -> Line<'_> {
         },
     );
     line
-}
-
-fn preview(text: String, color: bool) -> ItemPreview {
-    if color {
-        ItemPreview::AnsiText(text)
-    } else {
-        ItemPreview::Text(strip_ansi(&text))
-    }
 }
 
 /// `label  value` lines with the label dimmed and padded to `width` columns.
