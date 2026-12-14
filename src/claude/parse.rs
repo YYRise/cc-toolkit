@@ -154,11 +154,16 @@ pub fn preview_messages<R: BufRead>(mut reader: R, max: usize) -> io::Result<Vec
     Ok(out)
 }
 
-/// Text of a user/assistant line with wrapper tags removed and whitespace collapsed.
+/// Text of a user/assistant line with whitespace collapsed. User text loses Claude
+/// Code's wrapper tags (see [`strip_wrappers`]); Claude's replies are kept as they are.
 /// `None` for other line types, meta lines, tool results, or nothing left after cleanup.
 fn message_text(line: &[u8]) -> Option<(Role, String)> {
     let (role, parsed) = message_line(line)?;
-    let text = collapse_whitespace(&strip_tags(&blocks_text(parsed.message?.content?, " ")));
+    let raw = blocks_text(parsed.message?.content?, " ");
+    let text = collapse_whitespace(&match role {
+        Role::User => strip_wrappers(&raw),
+        Role::Assistant => raw,
+    });
     if text.is_empty() {
         None
     } else {
@@ -274,12 +279,6 @@ pub fn strip_wrappers(s: &str) -> String {
             TagAction::Keep
         }
     })
-}
-
-/// Removes `<name ...>...</name>` blocks (system reminders, command wrappers, pasted
-/// content and the like). Unclosed or stray `<` are kept as text.
-pub fn strip_tags(s: &str) -> String {
-    strip_tags_with(s, |_| TagAction::Drop)
 }
 
 /// Applies `action(name)` to each `<name ...>...</name>` block. Unclosed or stray `<`
@@ -411,18 +410,23 @@ mod tests {
     }
 
     #[test]
-    fn strip_tags_cases() {
-        assert_eq!(strip_tags("a<x>b</x>c"), "ac");
+    fn preview_keeps_html_in_replies_and_drops_user_wrappers() {
+        let msgs = preview_messages(
+            concat!(
+                r#"{"type":"user","message":{"content":"<system-reminder>r</system-reminder><command-name>/x</command-name>hi <pasted_content id=\"1\">pasted</pasted_content>"}}"#, "\n",
+                r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Use <div>\n  x</div> here"}]}}"#, "\n",
+            )
+            .as_bytes(),
+            10,
+        )
+        .unwrap();
         assert_eq!(
-            strip_tags(r#"<pasted_content id="1">p</pasted_content>keep"#),
-            "keep"
+            msgs,
+            vec![
+                (Role::User, "hi pasted".to_string()),
+                (Role::Assistant, "Use <div> x</div> here".to_string()),
+            ]
         );
-        assert_eq!(
-            strip_tags("1 < 2 and <unclosed> tag"),
-            "1 < 2 and <unclosed> tag"
-        );
-        assert_eq!(strip_tags("<3 love"), "<3 love");
-        assert_eq!(strip_tags("中文<t>隐藏</t>保留"), "中文保留");
     }
 
     #[test]
