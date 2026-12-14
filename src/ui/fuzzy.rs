@@ -5,11 +5,11 @@
 use super::leftovers::LeftoverItem;
 use super::open::{self, Reach, Went};
 use super::theme::{self, Seg};
+use super::{EXPIRY_ANSI, SOON_DAYS, export, hints, picked, range};
 use super::{
     Heading, Marked, Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset,
     project_label, project_label_of, prompt, running_mark, toggle_favorites,
 };
-use super::{hints, picked, range};
 use crate::claude::delete::PartKind;
 use crate::claude::parse::{Role, preview_messages};
 use crate::claude::resume::{self, Place};
@@ -84,8 +84,10 @@ struct SessionRow {
     path: PathBuf,
     /// Bytes of the session's data besides the transcript.
     extra: u64,
-    /// For a favorite: days until Claude Code's cleanup may delete it, and the period.
-    favorite: Option<(i64, u64)>,
+    favorite: bool,
+    /// Days until Claude Code's cleanup may delete it, and the period it goes by.
+    days_left: i64,
+    period: u64,
     title: String,
     project: String,
     /// Char ranges of the columns in `text`, styled by the theme.
@@ -183,14 +185,13 @@ impl SessionRow {
             l.preview_project(),
             self.project
         );
-        if let Some((days, period)) = self.favorite {
+        if self.favorite {
             out += &format!(
-                "\x1b[{dim}m{}\x1b[0m  \x1b[38;5;220m★\x1b[0m {}\n      \x1b[{dim}m{}\x1b[0m\n",
-                l.preview_favorite(),
-                l.favorite_expiry(days, period),
-                l.keep_longer_hint()
+                "\x1b[{dim}m{}\x1b[0m  \x1b[38;5;220m★\x1b[0m\n",
+                l.preview_favorite()
             );
         }
+        out += &cleanup_lines(self.days_left, self.period, self.favorite);
         out += &format!("\x1b[{dim}m────────────────────────────────────────\x1b[0m\n");
         let messages = File::open(&self.path)
             .and_then(|f| preview_messages(BufReader::new(f), 30))
@@ -207,6 +208,24 @@ impl SessionRow {
         }
         out
     }
+}
+
+/// The preview's line on when Claude Code's cleanup may delete the session: orange
+/// when soon, then how to keep sessions longer, when soon or for a favorite.
+fn cleanup_lines(days_left: i64, period: u64, favorite: bool) -> String {
+    let l = lang();
+    let dim = theme::PREVIEW.label;
+    let soon = days_left <= SOON_DAYS;
+    let style = if soon { EXPIRY_ANSI } else { "" };
+    let mut out = format!(
+        "\x1b[{dim}m{}\x1b[0m  {style}{}\x1b[0m\n",
+        l.preview_cleanup(),
+        l.cleanup_expiry(days_left, period)
+    );
+    if soon || favorite {
+        out += &format!("      \x1b[{dim}m{}\x1b[0m\n", l.keep_longer_hint());
+    }
+    out
 }
 
 /// Applies `f` to the style of the characters in `start..end` (char indices), splitting
@@ -378,13 +397,14 @@ enum Act {
     Sort,
     Favorite,
     NewTab,
+    Export,
 }
 
 /// Keys besides Enter. Each closes skim and reports itself through `accept(<key>)`.
 /// Ctrl-D and Ctrl-G stay skim's "quit", so muscle memory never deletes anything.
 /// Alt-Enter only arrives when the terminal's Option key sends Esc+ (not iTerm's
 /// default), so Ctrl-V does the same.
-const KEY_BINDS: [(&str, Act); 8] = [
+const KEY_BINDS: [(&str, Act); 9] = [
     ("ctrl-v", Act::NewTab),
     ("alt-enter", Act::NewTab),
     ("ctrl-f", Act::Fork),
@@ -393,6 +413,8 @@ const KEY_BINDS: [(&str, Act); 8] = [
     ("ctrl-x", Act::Delete),
     ("ctrl-t", Act::SwitchMode),
     ("ctrl-s", Act::Sort),
+    // skim's "end of line" for the query; End does that too.
+    ("ctrl-e", Act::Export),
 ];
 
 /// skim actions bound as they are, in both modes. Typing puts the cursor back on the
@@ -632,7 +654,7 @@ pub fn run(model: &mut Model) -> Result<()> {
                     l.exec_failed(&resume::claude_bin().to_string_lossy(), &err.to_string())
                 );
             }
-            Act::Delete | Act::Favorite => {}
+            Act::Delete | Act::Favorite | Act::Export => {}
         }
 
         // Ctrl-X / Ctrl-O without Tab-selecting anything means "the highlighted line".
@@ -641,6 +663,23 @@ pub fn run(model: &mut Model) -> Result<()> {
             chosen.extend(output.current);
         }
         let (ids, leftover_ids) = picked_ids(&chosen);
+        if act == Act::Export {
+            if !leftover_ids.is_empty() {
+                notice = Some(l.leftover_refused());
+            }
+            if ids.is_empty() {
+                continue; // only leftovers or group headers
+            }
+            let picked: Vec<_> = ids.iter().filter_map(|id| model.find(id)).collect();
+            match export::export(&picked, None) {
+                Ok(report) => export::print_report(&report),
+                Err(e) => eprintln!("{e:#}"),
+            }
+            match prompt(l.return_prompt())? {
+                Some(a) if !a.trim().eq_ignore_ascii_case("q") => continue,
+                _ => return Ok(()),
+            }
+        }
         if act == Act::Favorite {
             if !leftover_ids.is_empty() {
                 notice = Some(l.leftover_refused());
@@ -750,6 +789,9 @@ struct ContentRow {
     size: u64,
     project: String,
     title: String,
+    /// As in [`SessionRow`].
+    days_left: i64,
+    period: u64,
     color: bool,
 }
 
@@ -838,6 +880,7 @@ impl ContentRow {
             l.preview_project(),
             self.project
         );
+        out += &cleanup_lines(self.days_left, self.period, false);
         out += &format!("\x1b[{dim}m────────────────────────────────────────\x1b[0m\n");
         let (color, name) = match self.role {
             Role::User => (user, "user"),
@@ -896,6 +939,7 @@ fn content_rows(model: &Model, color: bool) -> Vec<Arc<ContentRow>> {
                 .unwrap_or_default();
             let time = short_time(s.modified);
             let title = display_title(s).to_string();
+            let days_left = model.days_left(s);
             messages
                 .into_iter()
                 .map(|(role, text)| {
@@ -908,6 +952,8 @@ fn content_rows(model: &Model, color: bool) -> Vec<Arc<ContentRow>> {
                         size: s.total_size(),
                         project: project.clone(),
                         title: title.clone(),
+                        days_left,
+                        period: model.cleanup_days,
                         color,
                     })
                 })
@@ -1201,6 +1247,9 @@ fn session_row(
         row.push(&title, Seg::Title);
     }
     let title_chars = (row.chars - title.chars().count(), row.chars);
+    if let Some(mark) = model.expiry_mark(s) {
+        row.push(&mark, Seg::Expiry);
+    }
     let running = model.is_running(s);
     let dot = model.sort == Sort::Size;
     if running {
@@ -1234,7 +1283,9 @@ fn session_row(
         shown,
         path: s.path.clone(),
         extra: s.extra,
-        favorite: favorite.then(|| (model.days_left(s), model.cleanup_days)),
+        favorite,
+        days_left: model.days_left(s),
+        period: model.cleanup_days,
         title: display_title(s).to_string(),
         project: project.to_string(),
         segs: row.segs,
@@ -1440,6 +1491,8 @@ mod tests {
             size: 1,
             project: "p".into(),
             title: "t".into(),
+            days_left: 30,
+            period: 30,
             color: false,
         };
         let at = text.chars().position(|c| c == '幂').unwrap();
@@ -1626,6 +1679,7 @@ mod tests {
         assert_eq!(act_of(&accept(Some("ctrl-o"))), Act::Favorite);
         assert_eq!(act_of(&accept(Some("ctrl-v"))), Act::NewTab);
         assert_eq!(act_of(&accept(Some("alt-enter"))), Act::NewTab);
+        assert_eq!(act_of(&accept(Some("ctrl-e"))), Act::Export);
         // skim knows every key name we bind.
         for (key, _) in KEY_BINDS {
             assert!(skim::binds::parse_key(key).is_ok(), "{key}");
@@ -1705,7 +1759,8 @@ mod tests {
             id: format!("0123abcd-0000-4000-8000-{n:012}"),
             path: PathBuf::new(),
             project_dir: project.into(),
-            modified: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 - n),
+            // Recent: far from Claude Code's cleanup, so no row gets its mark.
+            modified: SystemTime::now() - std::time::Duration::from_secs(n),
             size,
             extra: 0,
             title: title.into(),
@@ -1745,6 +1800,32 @@ mod tests {
             .iter()
             .map(|s| s.content.as_ref())
             .collect()
+    }
+
+    #[test]
+    fn a_session_near_cleanup_is_marked_and_the_mark_stays_in_sight() {
+        let day = 86_400;
+        let mut m = model(
+            vec![
+                session(day + 60, "shop-api", 1, "Fresh enough"),
+                session(27 * day + 60, "shop-api", 1, "Idempotent order API"),
+                session(40 * day, "shop-api", 1, "Long gone"),
+            ],
+            Sort::Size,
+        );
+        m.running.insert(session(27 * day + 60, "", 0, "").id);
+        let rows = sized_rows(&m, false);
+        let mark = lang().expiry_mark(3);
+        assert!(!shown(&rows[0], 200).contains('⌛'));
+        let line = shown(&rows[1], 200);
+        assert!(
+            line.ends_with(&format!("Idempotent order API  {mark}  ●")),
+            "{line}"
+        );
+        // A narrow list cuts the title, not the mark.
+        let line = shown(&rows[1], 50);
+        assert!(line.ends_with(&format!("…  {mark}  ●")), "{line}");
+        assert!(shown(&rows[2], 200).ends_with(&lang().expiry_mark(-10)));
     }
 
     #[test]

@@ -98,6 +98,10 @@ struct SessionsArgs {
     search: Option<String>,
     #[arg(long, conflicts_with = "menu")]
     json: bool,
+    #[arg(long, value_name = "ID", num_args = 1.., conflicts_with_all = ["menu", "list", "open", "search", "json"])]
+    export: Vec<String>,
+    #[arg(long, value_name = "DIR", requires = "export")]
+    to: Option<PathBuf>,
 }
 
 fn main() -> Result<()> {
@@ -219,7 +223,9 @@ fn localize(root: clap::Command, l: Lang, visible_aliases: bool) -> clap::Comman
                     .mut_arg("list", |a| a.help(l.help_list()))
                     .mut_arg("open", |a| a.help(l.help_open()))
                     .mut_arg("search", |a| a.help(l.help_search()))
-                    .mut_arg("json", |a| a.help(l.help_json())),
+                    .mut_arg("json", |a| a.help(l.help_json()))
+                    .mut_arg("export", |a| a.help(l.help_export()))
+                    .mut_arg("to", |a| a.help(l.help_to())),
             )
         })
         .mut_subcommand("tasks", |s| {
@@ -268,6 +274,10 @@ fn sessions(args: SessionsArgs) -> Result<()> {
     if let Some(id) = &args.open {
         let model = ui::Model::load(config, cwd.clone(), true)?;
         return ui::open::run(&model, id, &cwd);
+    }
+    if !args.export.is_empty() {
+        let model = ui::Model::load(config, cwd, true)?;
+        return ui::export::run(&model, &args.export, args.to.as_deref());
     }
     let mut model = ui::Model::load(config.clone(), cwd.clone(), args.all_projects)?;
     if let Some(query) = &args.search {

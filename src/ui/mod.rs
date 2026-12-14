@@ -1,6 +1,7 @@
 //! Session UIs: plain list, fuzzy finder (skim) and numbered menu.
 //! They share the [`Model`] and the delete confirmation flow.
 
+pub mod export;
 pub mod fuzzy;
 pub mod hints;
 pub mod leftovers;
@@ -204,6 +205,12 @@ impl Model {
         }
     }
 
+    /// `⌛3d` for a session Claude Code's cleanup may delete within [`SOON_DAYS`].
+    pub fn expiry_mark(&self, s: &Session) -> Option<String> {
+        let days = self.days_left(s);
+        (days <= SOON_DAYS).then(|| lang().expiry_mark(days))
+    }
+
     /// Whole days until Claude Code's cleanup may delete `s`, counted from its last
     /// change. Zero or less: it may go at the next cleanup.
     pub fn days_left(&self, s: &Session) -> i64 {
@@ -264,6 +271,13 @@ impl Model {
         label
     }
 }
+
+/// Sessions Claude Code's cleanup may delete within this many days are marked in the
+/// lists, and favorites among them are mentioned when a Claude Code session starts.
+pub const SOON_DAYS: i64 = 7;
+
+/// Orange, for the mark of a session the cleanup may delete soon.
+pub const EXPIRY_ANSI: &str = "\x1b[38;5;214m";
 
 /// Title for display, with a placeholder when the transcript had none.
 pub fn display_title(s: &Session) -> &str {
@@ -359,8 +373,14 @@ pub fn no_color_unset() -> bool {
     std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
 }
 
-/// `MM-DD HH:MM   SIZE  ID8  [★ ]title  ● running`. With `color`, the marks are colored.
+/// `MM-DD HH:MM   SIZE  ID8  [★ ]title  [⌛3d]  [● running]`. With `color`, the marks
+/// are colored.
 pub fn session_columns(model: &Model, s: &Session, title_width: usize, color: bool) -> String {
+    let expiry = match (model.expiry_mark(s), color) {
+        (None, _) => String::new(),
+        (Some(m), false) => format!("  {m}"),
+        (Some(m), true) => format!("  {EXPIRY_ANSI}{m}{RESET_ANSI}"),
+    };
     let mark = match (model.is_running(s), color) {
         (false, _) => String::new(),
         (true, false) => format!("  {}", running_mark()),
@@ -372,7 +392,7 @@ pub fn session_columns(model: &Model, s: &Session, title_width: usize, color: bo
         (true, true) => "\x1b[38;5;220m★\x1b[0m ",
     };
     format!(
-        "{}  {}  {}  {star}{}{mark}",
+        "{}  {}  {}  {star}{}{expiry}{mark}",
         short_time(s.modified),
         pad_left(&human_size(s.total_size()), 6),
         &s.id[..8],
@@ -766,6 +786,29 @@ mod tests {
 
     fn ids(m: &Model) -> Vec<&str> {
         m.ordered().iter().map(|(s, _)| s.id.as_str()).collect()
+    }
+
+    #[test]
+    fn lists_mark_sessions_near_cleanup() {
+        let day = 86_400;
+        let aged = |id: &str, secs: u64| Session {
+            modified: SystemTime::now() - Duration::from_secs(secs),
+            title: "t".into(),
+            ..s(id, "a", 0, 1, 0)
+        };
+        let m = model(vec![
+            aged("fresh000", day),
+            aged("soon0000", 25 * day + 60),
+            aged("gone0000", 31 * day),
+        ]);
+        let line = |id: &str| session_columns(&m, m.find(id).unwrap().0, 60, false);
+        assert!(!line("fresh000").contains('⌛'));
+        assert!(line("soon0000").ends_with(&format!("t  {}", lang().expiry_mark(5))));
+        assert!(line("gone0000").ends_with(&lang().expiry_mark(-1)));
+        assert_eq!(
+            m.expiry_mark(m.find("soon0000").unwrap().0),
+            Some(lang().expiry_mark(5))
+        );
     }
 
     #[test]

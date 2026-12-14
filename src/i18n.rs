@@ -159,8 +159,8 @@ impl Lang {
     pub fn preview_favorite(self) -> &'static str {
         self.pick("收藏", "Favorite")
     }
-    /// When Claude Code's cleanup may delete a favorite, estimated from its last change.
-    pub fn favorite_expiry(self, days: i64, period: u64) -> String {
+    /// When Claude Code's cleanup may delete a session, estimated from its last change.
+    pub fn cleanup_expiry(self, days: i64, period: u64) -> String {
         match (self, days > 0) {
             (Lang::Zh, true) => format!(
                 "约 {days} 天后会被 Claude Code 自动清理（cleanupPeriodDays = {period}，按最后修改时间估算）"
@@ -175,6 +175,58 @@ impl Lang {
             (Lang::En, false) => {
                 format!("Idle for over {period} days: Claude Code's next cleanup may delete it")
             }
+        }
+    }
+    /// Preview label of the line above.
+    pub fn preview_cleanup(self) -> &'static str {
+        self.pick("清理", "Cleanup")
+    }
+    /// After the title of a session that Claude Code's cleanup may delete soon.
+    pub fn expiry_mark(self, days: i64) -> String {
+        match (self, days > 0) {
+            (Lang::Zh, true) => format!("⌛{days}天"),
+            (Lang::Zh, false) => "⌛到期".to_string(),
+            (Lang::En, true) => format!("⌛{days}d"),
+            (Lang::En, false) => "⌛due".to_string(),
+        }
+    }
+    pub fn export_session(self) -> &'static str {
+        self.pick("会话", "Session")
+    }
+    pub fn export_started(self) -> &'static str {
+        self.pick("开始", "Started")
+    }
+    pub fn export_resume(self) -> &'static str {
+        self.pick("恢复", "Resume")
+    }
+    pub fn export_exported(self) -> &'static str {
+        self.pick("导出", "Exported")
+    }
+    pub fn export_user(self) -> &'static str {
+        self.pick("用户", "User")
+    }
+    pub fn export_summary(self) -> &'static str {
+        self.pick(
+            "之前对话的摘要（Claude Code 压缩上下文时写的）",
+            "Summary of the earlier conversation (written by Claude Code when it compacted it)",
+        )
+    }
+    pub fn exported(self, n: usize, dir: &str) -> String {
+        match self {
+            Lang::Zh => format!("已导出 {n} 个会话到 {dir}"),
+            Lang::En => format!("Exported {n} session{} to {dir}", plural(n)),
+        }
+    }
+    pub fn export_gitignore(self) -> &'static str {
+        self.pick(
+            "导出的对话可能含密钥等敏感内容：目录里放了 .gitignore，git 不会提交它们；要提交就删掉这个文件",
+            "Conversations may hold secrets: a .gitignore in the folder keeps them out of git; delete it to commit them",
+        )
+    }
+    pub fn export_failed(self, id: &str, err: &str) -> String {
+        match self {
+            Lang::Zh => format!("导出 {id} 失败：{err}"),
+            Lang::En => format!("Could not export {id}: {err}"),
         }
     }
     pub fn keep_longer_hint(self) -> &'static str {
@@ -252,16 +304,16 @@ impl Lang {
     pub fn fuzzy_keys(self, content: bool) -> &'static str {
         match (self, content) {
             (Lang::Zh, false) => {
-                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜内容  Ctrl-O 收藏\nTab 多选  Ctrl-L/Shift-↑↓ 区间  Ctrl-A 全选  Ctrl-X/Enter 删除  Ctrl-S 排序"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜内容  Ctrl-O 收藏  Ctrl-E 导出\nTab 多选  Ctrl-L/Shift-↑↓ 区间  Ctrl-A 全选  Ctrl-X/Enter 删除  Ctrl-S 排序"
             }
             (Lang::Zh, true) => {
-                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜标题  Ctrl-O 收藏\nTab 多选  Ctrl-L/Shift-↑↓ 区间  Ctrl-A 全选  Ctrl-X/Enter 删除  Esc 退出"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜标题  Ctrl-O 收藏  Ctrl-E 导出\nTab 多选  Ctrl-L/Shift-↑↓ 区间  Ctrl-A 全选  Ctrl-X/Enter 删除  Esc 退出"
             }
             (Lang::En, false) => {
-                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T text  Ctrl-O fav\nTab select  Ctrl-L/Shift-↑↓ range  Ctrl-A all  Ctrl-X/Enter delete  Ctrl-S sort"
+                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T text  Ctrl-O fav  Ctrl-E export\nTab select  Ctrl-L/Shift-↑↓ range  Ctrl-A all  Ctrl-X/Enter delete  Ctrl-S sort"
             }
             (Lang::En, true) => {
-                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T titles  Ctrl-O fav\nTab select  Ctrl-L/Shift-↑↓ range  Ctrl-A all  Ctrl-X/Enter delete  Esc quit"
+                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T titles  Ctrl-O fav  Ctrl-E export\nTab select  Ctrl-L/Shift-↑↓ range  Ctrl-A all  Ctrl-X/Enter delete  Esc quit"
             }
         }
     }
@@ -655,8 +707,8 @@ impl Lang {
     }
     pub fn leftover_refused(self) -> &'static str {
         self.pick(
-            "残留无法恢复或收藏，只能用 Ctrl-X 删除",
-            "Leftovers cannot be resumed or marked as favorites, only deleted (Ctrl-X)",
+            "残留无法恢复、收藏或导出，只能用 Ctrl-X 删除",
+            "Leftovers cannot be resumed, marked as favorites or exported, only deleted (Ctrl-X)",
         )
     }
     pub fn leftover_reason(self) -> &'static str {
@@ -1054,7 +1106,10 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-S  切换按时间 / 按大小排序（大小 = 删除后能释放的空间）
           按大小排序时也列出残留（对话记录已不存在、只剩其他数据的会话）
   Ctrl-O  收藏 / 取消收藏；收藏的会话排在最上面。Claude Code 仍会按
-          cleanupPeriodDays（默认 30 天）自动清理不活跃的会话，收藏也不例外
+          cleanupPeriodDays（默认 30 天）自动清理不活跃的会话，收藏也不例外；
+          离清理不到 7 天的会话，标题后标 ⌛ 和剩余天数
+  Ctrl-E  把选中的会话（没选就是光标所在的）导出成 Markdown，放进当前目录的
+          cck-export/：只有你和 Claude 写的文字，不含工具调用和输出
   Tab     多选
   Ctrl-L  区间选择：在起点按一次（行首出现 ◆），移到终点再按一次，
           选中两者之间的所有行；改搜索词后起点作废
@@ -1082,7 +1137,11 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-S  switch between sorting by time and by size (size = what deleting frees)
           (the list by size also shows leftovers: sessions with no transcript left)
   Ctrl-O  mark / unmark as favorite; favorites are listed first. Claude Code still
-          deletes idle sessions after cleanupPeriodDays (default 30), favorites too
+          deletes idle sessions after cleanupPeriodDays (default 30), favorites too;
+          sessions it may delete within 7 days show ⌛ and the days left
+  Ctrl-E  export the selected sessions (the highlighted one if none is) to Markdown
+          in cck-export/ under the current directory: the text you and Claude
+          wrote, not tool calls or output
   Tab     select several
   Ctrl-L  select a range: press it on the first row (marked ◆), move to
           the last and press it again; typing forgets the first row
@@ -1232,6 +1291,21 @@ Without this line cck works as before.",
              配合 -a 搜所有项目",
             "Search message text and print the matches: a message (or title) matches when\n\
              it contains every word, ignoring case; add -a to search every project",
+        )
+    }
+    pub fn help_export(self) -> &'static str {
+        self.pick(
+            "把会话导出成 Markdown（可只给 ID 开头几位，可给多个）：只有你和 Claude 写的文字，\n\
+             不含工具调用和输出；默认放进当前目录的 cck-export/",
+            "Export sessions to Markdown (ID prefixes are enough; several at once): the text\n\
+             you and Claude wrote, not tool calls or output; into cck-export/ under the\n\
+             current directory unless --to is given",
+        )
+    }
+    pub fn help_to(self) -> &'static str {
+        self.pick(
+            "导出到这个目录（没有就创建）",
+            "Export into this directory (made if missing)",
         )
     }
     pub fn help_json(self) -> &'static str {
