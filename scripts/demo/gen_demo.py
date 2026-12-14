@@ -8,11 +8,14 @@ Running sessions need live pids, so record.py registers those itself.
 import json
 import os
 import sys
-import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 K = 1024
 M = K * K
+
+# The dates below are laid out as of this moment; the generator shifts them so it is "now",
+# which keeps the cleanup marks (5 and 3 days left) the same whenever the demo is re-recorded.
+RECORDED_AT = datetime(2026, 12, 14, 12, 30)
 
 # id, project (under HOME), modified, size in bytes, en title, zh title, messages
 # (role, en, zh), favorite
@@ -159,7 +162,8 @@ def main():
         path = os.path.join(pdir, sid + ".jsonl")
         with open(path, "wb") as f:
             f.write(data)
-        t = time.mktime(datetime.strptime(modified, "%Y-%m-%d %H:%M").timetuple())
+        ago = RECORDED_AT - datetime.strptime(modified, "%Y-%m-%d %H:%M")
+        t = (datetime.now() - ago).timestamp()
         os.utime(path, (t, t))
         if favorite:
             favorites.append(sid)
