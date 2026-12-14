@@ -95,7 +95,7 @@ SESSIONS = [
           "the edge.",
           "给 preview_window 加上 wrap：right:50%:wrap，长行就会折行显示。"),
      ], False),
-    ("8e81973e-9b1d-4f3a-b5c7-d9e1f3a5b7c9", "code/cck", "2026-12-04 00:19", 614 * K + 300,
+    ("8e81973e-9b1d-4f3a-b5c7-d9e1f3a5b7c9", "code/cck", "2026-11-19 00:19", 614 * K + 300,
      "Shell completions with clap", "clap 生成 shell 补全", [
          ("user", "Generate shell completions for cck", "给 cck 生成 shell 补全"),
          ("assistant",
@@ -113,7 +113,7 @@ SESSIONS = [
           "FROST 两轮签名：第一轮各方提交随机数承诺，第二轮生成签名分片，聚合后就是标准 Schnorr 签名。"
           "比 GG18 轮数少，也不需要零知识范围证明。"),
      ], True),
-    ("0fd630f1-2c4e-4a6b-8d9f-b1c3d5e7f9a1", "notes", "2026-12-04 11:59", 102 * K + 300,
+    ("0fd630f1-2c4e-4a6b-8d9f-b1c3d5e7f9a1", "notes", "2026-11-17 11:59", 102 * K + 300,
      "Weekly report draft", "周报草稿", [
          ("user", "Draft this week's report from the commits", "根据提交记录写本周周报"),
          ("assistant",
