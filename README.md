@@ -141,7 +141,7 @@ The plugin has two parts:
 
 Claude Code's `/resume` only switches to sessions of its own directory; others can only be opened in a new terminal, hence the last two rows. A new tab opens next to cck: inside tmux a new window of its tmux session, in iTerm a new tab. Elsewhere (Terminal cannot open tabs from a script) the command is copied to the clipboard and printed. If macOS asks whether to allow controlling iTerm or Terminal, allow it.
 
-The skill declares `allowed-tools: Bash(cck s:*)`, so `cck s` commands run without asking while the skill is in use; `settings.json` needs no change. That is safe because non-interactive `cck s` only lists, searches, opens and exports sessions (an export writes Markdown files, never under `~/.claude`); deleting takes Ctrl-X (or Enter with rows selected) and a confirmation in the finder. In non-interactive `claude -p` runs, also allow the skill itself (`--allowedTools "Skill(cck:cck)"`).
+The skill declares `allowed-tools` for three read-only forms, `cck s --json --search`, `cck s --json -l` and `cck s --open`, so these run without asking while the skill is in use; `settings.json` needs no change. Export (`--export`) is not among them: it writes whole conversations to disk, so Claude Code asks first. Deleting takes Ctrl-X (or Enter with rows selected) and a confirmation in the finder. In non-interactive `claude -p` runs, also allow the skill itself (`--allowedTools "Skill(cck:cck)"`).
 
 ![Full-text search: each match shows the session, the speaker and the matching text](docs/images/content-en.png)
 

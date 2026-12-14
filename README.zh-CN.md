@@ -147,7 +147,7 @@ Claude Code 2.1.275 之前的版本分两步：`/plugin marketplace add YYRise/c
 
 Claude Code 的 `/resume` 只能切到当前目录的会话，别的目录的会话只能在新终端里打开，所以有后两种区别。新标签开在 cck 旁边：在 tmux 里是 cck 所在会话的新窗口，在 iTerm 里是新标签；其他情况（Terminal 无法用脚本打开标签）命令会复制到剪贴板并打印出来。如果 macOS 询问是否允许控制 iTerm 或 Terminal，选允许。
 
-skill 声明了 `allowed-tools: Bash(cck s:*)`：只在这个 skill 用到时，`cck s` 的命令不用每次确认，不需要改 `settings.json`。这样放行是安全的：非交互的 `cck s` 只会列出、搜索、打开和导出会话（导出只写 Markdown 文件，不会写到 `~/.claude` 里），删除只能在界面里按 Ctrl-X（或选中后按 Enter）并确认。用 `claude -p` 非交互运行时，还要放行 skill 本身（`--allowedTools "Skill(cck:cck)"`）。
+skill 的 `allowed-tools` 只放行三种只读写法：`cck s --json --search`、`cck s --json -l` 和 `cck s --open`，只在这个 skill 用到时不用每次确认，不需要改 `settings.json`。导出（`--export`）不在其中：它会把完整对话写到磁盘上，所以 Claude Code 会先问你。删除只能在界面里按 Ctrl-X（或选中后按 Enter）并确认。用 `claude -p` 非交互运行时，还要放行 skill 本身（`--allowedTools "Skill(cck:cck)"`）。
 
 ![全文搜索：每条命中显示所在会话、说话的一方和匹配的文字](docs/images/content-zh.png)
 

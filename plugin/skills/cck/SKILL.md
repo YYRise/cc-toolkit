@@ -1,10 +1,13 @@
 ---
 name: cck
 description: Find, search and reopen past Claude Code sessions on this machine with the cck CLI. Use when the user wants an earlier conversation ("the session where we discussed X", "上次讨论 X 的会话", "找一下之前的对话"), wants to go back into one ("resume / open that session", "恢复/打开/进入那个会话"), asks which sessions are running, or which favorite sessions Claude Code's cleanup will delete soon.
-# Read-only commands: non-interactive `cck s` only lists, searches and opens
-# sessions; deleting needs the finder (a terminal) and a confirmation.
+# Only the invocations below run without asking. Claude Code matches by command
+# prefix, so keep this flag order. `--export` is deliberately not listed: it writes
+# whole conversations to disk, so it must ask first. Deleting needs the finder.
 allowed-tools:
-  - Bash(cck s:*)
+  - Bash(cck s --json --search:*)
+  - Bash(cck s --json -l:*)
+  - Bash(cck s --open:*)
   - Bash(command -v cck)
 ---
 
@@ -17,11 +20,11 @@ or later; if one is rejected as unknown, ask the user to upgrade.
 
 ## Find
 
-- **By content** (what was said): `cck s --search "<words>" -a --json`.
+- **By content** (what was said): `cck s --json --search "<words>" -a`.
   A message matches when it contains every word, ignoring case. Use the few most
   distinctive words; if nothing matches, try fewer words, synonyms, or the other
   language (the user may have written in Chinese or English).
-- **By title, recency, size**: `cck s -l -a --json`.
+- **By title, recency, size**: `cck s --json -l -a`.
 - Leave out `-a` to stay in the current directory's project.
 
 Each session in `sessions` has: `id`, `title`, `project`, `dir`, `modified`
@@ -78,9 +81,16 @@ prints:
 Never run `claude --resume` or `claude attach` yourself: it would start a nested
 Claude Code inside your shell.
 
+## Export
+
+Only when the user explicitly asks to export sessions: `cck s --export <id>...`
+(`--to <dir>` for another directory). It writes whole conversations, which may hold
+secrets, to disk, so expect a permission prompt; never run it on your own initiative
+or to a directory the user did not name.
+
 ## Do not
 
-- Delete sessions, stop background tasks or edit files under `~/.claude`. Deleting
+- Export sessions unprompted, delete sessions, stop background tasks or edit files under `~/.claude`. Deleting
   is for the user, in `cck s` (Ctrl-X, which asks first).
 - Change `cleanupPeriodDays` unless the user asks. To keep sessions longer, suggest
   raising it in `~/.claude/settings.json` (e.g. 3650); continuing a session also
