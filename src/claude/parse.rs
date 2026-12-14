@@ -51,6 +51,12 @@ struct MessageLine {
     kind: String,
     #[serde(rename = "isMeta", default)]
     is_meta: bool,
+    /// What Claude Code wrote in place of the earlier messages when it compacted the
+    /// conversation: a user line, though nobody typed it.
+    #[serde(rename = "isCompactSummary", default)]
+    is_compact_summary: bool,
+    /// When the line was written, RFC 3339 (UTC).
+    timestamp: Option<String>,
     message: Option<Message>,
 }
 
@@ -151,6 +157,17 @@ pub fn preview_messages<R: BufRead>(mut reader: R, max: usize) -> io::Result<Vec
 /// Text of a user/assistant line with wrapper tags removed and whitespace collapsed.
 /// `None` for other line types, meta lines, tool results, or nothing left after cleanup.
 fn message_text(line: &[u8]) -> Option<(Role, String)> {
+    let (role, parsed) = message_line(line)?;
+    let text = collapse_whitespace(&strip_tags(&blocks_text(parsed.message?.content?, " ")));
+    if text.is_empty() {
+        None
+    } else {
+        Some((role, text))
+    }
+}
+
+/// A user/assistant line that is not meta, and its role.
+fn message_line(line: &[u8]) -> Option<(Role, MessageLine)> {
     let parsed: MessageLine = serde_json::from_slice(line).ok()?;
     let role = match parsed.kind.as_str() {
         "user" => Role::User,
@@ -160,26 +177,114 @@ fn message_text(line: &[u8]) -> Option<(Role, String)> {
     if parsed.is_meta {
         return None;
     }
-    let raw = match parsed.message?.content? {
+    Some((role, parsed))
+}
+
+/// The text blocks of a message, joined by `sep`. Tool calls, tool results and
+/// thinking have no text block, so they leave nothing.
+fn blocks_text(content: Content, sep: &str) -> String {
+    match content {
         Content::Text(s) => s,
         Content::Blocks(blocks) => blocks
             .into_iter()
             .filter(|b| b.kind == "text")
             .filter_map(|b| b.text)
             .collect::<Vec<_>>()
-            .join(" "),
-    };
-    let text = collapse_whitespace(&strip_tags(&raw));
-    if text.is_empty() {
-        None
-    } else {
-        Some((role, text))
+            .join(sep),
     }
+}
+
+/// One message of a conversation as written, for an export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Turn {
+    pub role: Role,
+    /// When it was written, RFC 3339 (UTC), if recorded.
+    pub time: Option<String>,
+    /// Line breaks kept. A user message loses the wrappers Claude Code puts around
+    /// what it adds (see [`strip_wrappers`]); Claude's replies are kept as they are.
+    pub text: String,
+    /// Claude Code's summary of the earlier conversation, written when it compacted it.
+    pub summary: bool,
+}
+
+/// Every user/assistant message with text, in order: what you typed and what Claude
+/// replied, not tool calls, tool output or thinking.
+pub fn conversation<R: BufRead>(mut reader: R) -> io::Result<Vec<Turn>> {
+    let mut out = Vec::new();
+    let mut line = Vec::with_capacity(64 * 1024);
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        if !contains(&line, br#""type":"user""#) && !contains(&line, br#""type":"assistant""#) {
+            continue;
+        }
+        // As in `preview_messages`: tool results hold no typed text.
+        if contains(&line, br#""type":"tool_result""#) {
+            continue;
+        }
+        let Some((role, parsed)) = message_line(&line) else {
+            continue;
+        };
+        let Some(content) = parsed.message.and_then(|m| m.content) else {
+            continue;
+        };
+        let raw = blocks_text(content, "\n\n");
+        let text = match role {
+            Role::User => strip_wrappers(&raw),
+            Role::Assistant => raw,
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        out.push(Turn {
+            role,
+            time: parsed.timestamp,
+            text: text.to_string(),
+            summary: parsed.is_compact_summary,
+        });
+    }
+    Ok(out)
+}
+
+/// What to do with a `<name>...</name>` block.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TagAction {
+    /// Remove the tags and what they hold.
+    Drop,
+    /// Remove the tags, keep what they hold.
+    Unwrap,
+    /// Leave it as text.
+    Keep,
+}
+
+/// Removes the blocks Claude Code wraps around what it adds to a user message (system
+/// reminders, slash command echoes, task notifications, ...): their names have a `-`
+/// or `_` in them, which HTML or XML a user pastes seldom does, so that stays.
+/// Pasted text (`<pasted_content>`) is what the user sent: only its tags go.
+pub fn strip_wrappers(s: &str) -> String {
+    strip_tags_with(s, |name| {
+        if name == "pasted_content" {
+            TagAction::Unwrap
+        } else if name.contains(['-', '_']) {
+            TagAction::Drop
+        } else {
+            TagAction::Keep
+        }
+    })
 }
 
 /// Removes `<name ...>...</name>` blocks (system reminders, command wrappers, pasted
 /// content and the like). Unclosed or stray `<` are kept as text.
 pub fn strip_tags(s: &str) -> String {
+    strip_tags_with(s, |_| TagAction::Drop)
+}
+
+/// Applies `action(name)` to each `<name ...>...</name>` block. Unclosed or stray `<`
+/// are kept as text.
+fn strip_tags_with(s: &str, action: impl Fn(&str) -> TagAction) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(lt) = rest.find('<') {
@@ -189,11 +294,17 @@ pub fn strip_tags(s: &str) -> String {
             .unwrap_or(after.len());
         if name_len > 0 && after[..1].chars().all(|c| c.is_ascii_alphabetic()) {
             let name = &after[..name_len];
-            if let Some(gt) = after[name_len..].find('>') {
+            let act = action(name);
+            if act != TagAction::Keep
+                && let Some(gt) = after[name_len..].find('>')
+            {
                 let body_start = lt + 1 + name_len + gt + 1;
                 let close = format!("</{name}>");
                 if let Some(close_pos) = rest[body_start..].find(&close) {
                     out.push_str(&rest[..lt]);
+                    if act == TagAction::Unwrap {
+                        out.push_str(&rest[body_start..body_start + close_pos]);
+                    }
                     rest = &rest[body_start + close_pos + close.len()..];
                     continue;
                 }
@@ -312,6 +423,69 @@ mod tests {
         );
         assert_eq!(strip_tags("<3 love"), "<3 love");
         assert_eq!(strip_tags("中文<t>隐藏</t>保留"), "中文保留");
+    }
+
+    #[test]
+    fn strip_wrappers_keeps_what_the_user_wrote() {
+        assert_eq!(
+            strip_wrappers("<system-reminder>x</system-reminder>see <div>a</div>"),
+            "see <div>a</div>"
+        );
+        assert_eq!(
+            strip_wrappers(
+                r#"<pasted_content id="1">line 1
+line 2</pasted_content> please"#
+            ),
+            "line 1\nline 2 please"
+        );
+        assert_eq!(
+            strip_wrappers("<command-name>/model</command-name><command-args></command-args>"),
+            ""
+        );
+        assert_eq!(
+            strip_wrappers("Vec<String> and <oc_xxx>"),
+            "Vec<String> and <oc_xxx>"
+        );
+    }
+
+    #[test]
+    fn conversation_keeps_line_breaks_and_order() {
+        let turns = conversation(
+            concat!(
+                r#"{"type":"user","timestamp":"2026-12-01T02:03:04.000Z","message":{"content":"<system-reminder>r</system-reminder>fix\n\nthe bug"}}"#, "\n",
+                r#"{"type":"user","isMeta":true,"message":{"content":"meta"}}"#, "\n",
+                r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"..."},{"type":"text","text":"Use `<div>`:\n\n```html\n<div>x</div>\n```"}]}}"#, "\n",
+                r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{}}]}}"#, "\n",
+                r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"out"}]}}"#, "\n",
+                r#"{"type":"user","isCompactSummary":true,"message":{"content":"earlier"}}"#, "\n",
+                "{\"type\":\"user\",\"message\":{\"content\":\"half a li", // cut off mid-write
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(
+            turns,
+            vec![
+                Turn {
+                    role: Role::User,
+                    time: Some("2026-12-01T02:03:04.000Z".into()),
+                    text: "fix\n\nthe bug".into(),
+                    summary: false,
+                },
+                Turn {
+                    role: Role::Assistant,
+                    time: None,
+                    text: "Use `<div>`:\n\n```html\n<div>x</div>\n```".into(),
+                    summary: false,
+                },
+                Turn {
+                    role: Role::User,
+                    time: None,
+                    text: "earlier".into(),
+                    summary: true,
+                },
+            ]
+        );
     }
 
     #[test]

@@ -23,6 +23,8 @@ pub enum Seg {
     Mark,
     /// The "leftover" tag of a session whose transcript is gone.
     Leftover,
+    /// `⌛3d` after a session Claude Code's cleanup may delete soon.
+    Expiry,
 }
 
 const PINK: u8 = 212;
@@ -70,7 +72,7 @@ pub fn seg_style(seg: Seg) -> Style {
         Seg::Mark => Style::default()
             .fg(Color::Green)
             .add_modifier(Modifier::BOLD),
-        Seg::Leftover => fg(214),
+        Seg::Leftover | Seg::Expiry => fg(214),
     }
 }
 

@@ -13,10 +13,11 @@ English | [简体中文](README.zh-CN.md)
 
 ## Features
 
-- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session. Enter resumes the session in its own directory, or switches to its tmux pane or iTerm / Terminal tab if it is running; Ctrl-V opens it in a new iTerm tab (a new window inside tmux); Ctrl-X deletes (Tab to select several); Ctrl-S sorts by size to find what takes the most space; Ctrl-O marks favorites, which are listed first.
+- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session. Enter resumes the session in its own directory, or switches to its tmux pane or iTerm / Terminal tab if it is running; Ctrl-V opens it in a new iTerm tab (a new window inside tmux); Ctrl-X deletes (Tab to select several); Ctrl-S sorts by size to find what takes the most space; Ctrl-O marks favorites, which are listed first; Ctrl-E exports sessions to Markdown.
 - **Full-text search** — Ctrl-T switches to searching what you and Claude wrote in every session, with the matching part of each message shown.
 - **Numbered menu** (`--menu`) — pick by number or range (`3 5 10-12`), `/word` to filter. Works in any terminal.
 - **All projects at once** (`--all-projects`) — grouped by project, most recently active first, labelled with each project's real directory.
+- **Cleanup countdown** — Claude Code deletes sessions idle for `cleanupPeriodDays` (default 30). The preview shows when each session may go, and the list marks those with 7 days or less left (`⌛3d`), so you can continue or export them in time.
 - **Safe by default** — running sessions are marked and never deleted; every delete lists what will go and asks `[y/N]` (default No); nothing is deleted when output is piped.
 - **Background tasks** (`cck tasks`) — background sessions with their state (blocked ones first, with what they are waiting for) and shell commands with their owning session and live output, including orphans left running after their session exited.
 - **Claude Code plugin** — ask Claude for "the session where we discussed X" and it searches by content and opens it for you; new sessions warn about favorites that cleanup will delete soon. See "From Claude Code".
@@ -78,6 +79,7 @@ cck s -l                # print the list and exit (default when output is not a 
 cck s --open <ID>       # go to a session without the finder (see "From Claude Code" below)
 cck s --search "kms key" -a  # search message text and print the matches
 cck s -l --json         # JSON output (also with --search)
+cck s --export <ID>...  # export sessions to Markdown in ./cck-export (--to DIR for elsewhere)
 cck --lang en s         # English UI for this run (zh or en)
 cck -v                  # version
 ```
@@ -95,6 +97,7 @@ Fuzzy finder keys:
 | Ctrl-T | switch between searching titles and searching message text |
 | Ctrl-S | switch between sorting by time and by size; by size, sessions of all projects form one list, largest first, with leftovers (sessions with no transcript left; see *What gets deleted* below) among them |
 | Ctrl-O | mark / unmark the selected sessions as favorites (the highlighted one if none is selected) |
+| Ctrl-E | export the selected sessions (the highlighted one if none is selected) to Markdown in `cck-export/` under the current directory; see *Export* below |
 | Tab | select / unselect (multi-select) |
 | Ctrl-L | select a range: press it on the first row (it gets a ◆), move to the last and press it again; every row in between is selected. Rows already selected stay selected and project headers are skipped. Typing a search forgets the first row |
 | Shift-↑ Shift-↓ | select from the row you first press it on to the cursor, as file managers do: going back takes rows off again, going past that row selects on its other side. Rows selected before (Tab, Ctrl-L, Ctrl-A) stay selected |
@@ -138,13 +141,15 @@ The plugin has two parts:
 
 Claude Code's `/resume` only switches to sessions of its own directory; others can only be opened in a new terminal, hence the last two rows. A new tab opens next to cck: inside tmux a new window of its tmux session, in iTerm a new tab. Elsewhere (Terminal cannot open tabs from a script) the command is copied to the clipboard and printed. If macOS asks whether to allow controlling iTerm or Terminal, allow it.
 
-The skill declares `allowed-tools: Bash(cck s:*)`, so `cck s` commands run without asking while the skill is in use; `settings.json` needs no change. That is safe because non-interactive `cck s` only lists, searches and opens sessions; deleting takes Ctrl-X (or Enter with rows selected) and a confirmation in the finder. In non-interactive `claude -p` runs, also allow the skill itself (`--allowedTools "Skill(cck:cck)"`).
+The skill declares `allowed-tools: Bash(cck s:*)`, so `cck s` commands run without asking while the skill is in use; `settings.json` needs no change. That is safe because non-interactive `cck s` only lists, searches, opens and exports sessions (an export writes Markdown files, never under `~/.claude`); deleting takes Ctrl-X (or Enter with rows selected) and a confirmation in the finder. In non-interactive `claude -p` runs, also allow the skill itself (`--allowedTools "Skill(cck:cck)"`).
 
 ![Full-text search: each match shows the session, the speaker and the matching text](docs/images/content-en.png)
 
 *Size* is what deleting the session frees: the transcript plus its tool outputs, sub-agent transcripts and file snapshots, listed separately in the preview. The header shows the total of every session in the list.
 
 **Favorites** form their own block at the top of the list by time, with ★ before the title; search for "favorite" to see only them. The list is kept in `~/.local/share/cck/favorites.json` (under `XDG_DATA_HOME` if set); cck does not touch `~/.claude` for it. A favorite is only a mark: Claude Code still deletes idle sessions after `cleanupPeriodDays` (default 30 days), favorites too, and the preview shows roughly how many days are left. To keep sessions longer, raise `cleanupPeriodDays` in `~/.claude/settings.json`, e.g. to `3650`.
+
+**Export** (Ctrl-E, or `cck s --export <ID>...`; an ID prefix is enough) writes one Markdown file per session: a head with the title, ID, project, times and the resume command, then what you typed and what Claude replied, in order. Tool calls, tool output and thinking are left out, and so are the wrappers Claude Code adds to your messages (system reminders, slash command echoes); Claude's replies are kept as written. A summary Claude Code wrote when it compacted the conversation is kept, folded. Files are named `<start date>-<title>-<ID start>.md`; exporting the same session again replaces its file. They are readable by you only (mode 600). When cck makes `cck-export/`, it puts a `.gitignore` in it, since conversations may hold secrets and the folder may sit inside a repository; delete it to commit them. cck never changes Claude Code's files to export.
 
 Numbered menu input: `3 5 7` or `10-15` to delete, `n` / `p` to page, `/word` to filter, `/` to clear the filter, `q` to quit.
 

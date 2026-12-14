@@ -16,7 +16,7 @@ use std::fs::File;
 use std::io::BufReader;
 
 /// Favorites closer than this to Claude Code's cleanup are mentioned at session start.
-const WARN_DAYS: i64 = 7;
+const WARN_DAYS: i64 = super::SOON_DAYS;
 /// Matching messages shown per session.
 const SNIPPETS: usize = 3;
 

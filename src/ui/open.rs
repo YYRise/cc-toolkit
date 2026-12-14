@@ -237,7 +237,7 @@ fn in_claude_code() -> bool {
 }
 
 /// The session whose ID is `id`, or the only one starting with it.
-fn find<'a>(model: &'a Model, id: &str) -> Result<(&'a Session, &'a Group)> {
+pub fn find<'a>(model: &'a Model, id: &str) -> Result<(&'a Session, &'a Group)> {
     let l = lang();
     let id = id.trim();
     if let Some(found) = model.find(id) {
