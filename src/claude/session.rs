@@ -26,6 +26,8 @@ pub struct Session {
     pub title: String,
     /// Real working directory, read from the transcript.
     pub cwd: Option<String>,
+    /// Git branch recorded in the transcript (the last one), if any.
+    pub branch: Option<String>,
 }
 
 impl Session {
@@ -106,6 +108,7 @@ pub fn load(config_dir: &Path, scope: &Scope) -> Result<Vec<Session>> {
                 id,
                 title: summary.title().unwrap_or_default().to_string(),
                 cwd: summary.cwd,
+                branch: summary.branch,
                 path,
             })
         })
@@ -174,6 +177,7 @@ mod tests {
             extra: 0,
             title: String::new(),
             cwd: None,
+            branch: None,
         }
     }
 

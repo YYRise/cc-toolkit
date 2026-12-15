@@ -497,6 +497,7 @@ mod tests {
             extra: 0,
             title: String::new(),
             cwd: None,
+            branch: None,
         }
     }
 

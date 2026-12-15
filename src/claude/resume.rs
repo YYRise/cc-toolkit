@@ -268,6 +268,7 @@ mod tests {
             extra: 0,
             title: String::new(),
             cwd: cwd.map(Into::into),
+            branch: None,
         }
     }
 

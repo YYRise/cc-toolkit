@@ -2,6 +2,7 @@
 //! every message), Enter to resume, Ctrl-O to mark favorites, Ctrl-X to delete, Ctrl-S
 //! to sort by time or size, preview pane on the right.
 
+use super::filter::row_tags;
 use super::leftovers::LeftoverItem;
 use super::open::{self, Reach, Went};
 use super::theme::{self, Seg};
@@ -1265,17 +1266,15 @@ fn session_row(
         row.push(&format!("· {}", project_tail(project)), Seg::Note);
     }
     let shown = row.chars;
-    // Searchable but hidden: the project name (all-projects mode), the word
-    // "favorite", so typing it narrows the list to favorites, and "running" where
-    // the mark is only a dot.
+    // Searchable but hidden: the project path (all-projects mode) and the tags
+    // `is:fav`, `is:run`, `is:due`, `p:<project>`, `b:<branch>` (same in every UI
+    // language), so `'is:fav` narrows the list to favorites.
     if model.all {
         row.push(project, Seg::Title);
     }
-    if favorite {
-        row.push(lang().favorite_word(), Seg::Title);
-    }
-    if running && dot {
-        row.push(lang().running(), Seg::Title);
+    let project_name = project.rsplit('/').next().unwrap_or(project);
+    for tag in row_tags(model, s, project_name) {
+        row.push(&tag, Seg::Title);
     }
     Arc::new(SessionRow {
         id: s.id.clone(),
@@ -1765,6 +1764,7 @@ mod tests {
             extra: 0,
             title: title.into(),
             cwd: None,
+            branch: None,
         }
     }
 
@@ -1783,6 +1783,7 @@ mod tests {
             leftovers: Vec::new(),
             leftovers_unreadable: None,
             with_leftovers: false,
+            filters: Default::default(),
         }
     }
 
@@ -1852,10 +1853,10 @@ mod tests {
             "{line}"
         );
         assert!(!line.contains(&running_mark()));
-        // Typing "running" still finds it.
-        assert!(rows[0].text().contains(lang().running()));
+        // Typing the tag `is:run` finds it.
+        assert!(rows[0].text().contains("is:run"));
         assert!(!shown(&rows[1], 200).contains('●'));
-        assert!(!rows[1].text().contains(lang().running()));
+        assert!(!rows[1].text().contains("is:run"));
 
         // A narrow list cuts the title, not the dot.
         let line = shown(&rows[0], 50);
@@ -2039,15 +2040,96 @@ mod tests {
             ("shop", 2),
             ("'shop-api", 2),
             ("'shop-api-v2", 1),
-            (lang().favorite_word(), 1),
+            ("'is:fav", 1),
+            ("'p:shop", 2),
+            ("!is:fav", 2),
             ("!dark", 2),
         ] {
             let found = found(query);
             assert!(!found.iter().any(|row| is_header(row)), "{query}");
             assert_eq!(found.len(), sessions, "{query}");
         }
-        // Words only a header had, such as its count, now find nothing.
-        assert!(found(&lang().session_count(1)).is_empty());
+        // Words only a header had, such as its count, now find nothing. Each word exact,
+        // because the hidden tags give a fuzzy "1 session" letters to string together.
+        let count: Vec<String> = lang()
+            .session_count(1)
+            .split_whitespace()
+            .map(|word| format!("'{word}"))
+            .collect();
+        assert!(found(&count.join(" ")).is_empty());
+    }
+
+    #[test]
+    fn rows_carry_hidden_filter_tags() {
+        let day = 86_400;
+        let old = Session {
+            branch: Some("feat/pay".into()),
+            ..session(27 * day + 60, "shop-api", 1, "Idempotent order API")
+        };
+        let mut m = model(vec![old.clone()], Sort::Time);
+        m.favorites.toggle(std::slice::from_ref(&old.id));
+        m.running.insert(old.id.clone());
+        let items = rows(&m, false);
+        let row = items.last().unwrap();
+        let text = row.text().to_string();
+        let tags = ["is:fav", "is:run", "is:due", "p:shop-api", "b:feat/pay"];
+        // Not displayed, and a match inside the tags leaves the displayed row intact.
+        let plain = shown(row, 200);
+        for tag in tags {
+            assert!(text.contains(tag), "{tag} in {text}");
+            assert!(!plain.contains(tag), "{tag} in {plain}");
+        }
+        let cyan = ratatui::style::Color::Cyan;
+        let hidden_at = text.chars().count() - 3;
+        let title_at = text.chars().position(|c| c == 'I').unwrap();
+        let ctx = DisplayContext {
+            score: 0,
+            matches: Matches::CharIndices(vec![title_at, hidden_at]),
+            container_width: 200,
+            base_style: Style::default(),
+            matched_style: Style::default().fg(cyan),
+        };
+        let line = row.display(ctx);
+        let content: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(content, plain);
+        let lit: String = line
+            .spans
+            .iter()
+            .filter(|s| s.style.fg == Some(cyan))
+            .map(|s| s.content.as_ref())
+            .collect();
+        assert_eq!(lit, "I");
+    }
+
+    #[test]
+    fn tags_filter_live() {
+        let day = 86_400;
+        let fav = session(10, "shop-api", 1, "Idempotent order API");
+        let run = Session {
+            branch: Some("main".into()),
+            ..session(20, "web-console", 1, "Dark theme")
+        };
+        let due = session(27 * day, "blog", 1, "Old notes");
+        let mut m = model(vec![fav.clone(), run.clone(), due], Sort::Time);
+        m.favorites.toggle(std::slice::from_ref(&fav.id));
+        m.running.insert(run.id.clone());
+        let items = rows(&m, false);
+        let options = SkimOptionsBuilder::default().build().unwrap();
+        let engines = skim::matcher::Matcher::create_engine_factory(&options);
+        let found = |query: &str| -> Vec<String> {
+            let engine = engines.create_engine(query);
+            items
+                .iter()
+                .filter(|r| !is_header(r) && engine.match_item(r.as_ref()).is_some())
+                .map(|r| r.text().to_string())
+                .collect()
+        };
+        assert_eq!(found("'is:fav").len(), 1);
+        assert_eq!(found("!is:run").len(), 2);
+        assert_eq!(found("'is:due | 'is:fav").len(), 2);
+        assert_eq!(found("'p:shop").len(), 1);
+        assert_eq!(found("'b:main").len(), 1);
+        assert!(found("'b:main")[0].contains("Dark theme"));
     }
 
     #[test]

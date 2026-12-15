@@ -79,6 +79,7 @@ cck s -l                # 只打印列表就退出（输出不是终端时默认
 cck s --open <ID>       # 进入会话，不用界面（见下文"在 Claude Code 里使用"）
 cck s --search "KMS 加密" -a  # 按对话内容搜索并打印结果
 cck s -l --json         # 以 JSON 输出（--search 也可以加）
+cck s --since 3d --fav  # 只列出同时满足所有条件的会话（见下文"过滤"）
 cck s --export <ID>...  # 把会话导出成 Markdown，放进 ./cck-export（--to DIR 换目录）
 cck --lang en s         # 这次用英文界面（zh 或 en）
 cck -v                  # 版本号
@@ -108,7 +109,37 @@ cck -v                  # 版本号
 
 "大小"是删除这个会话能释放的空间：对话记录加上它的工具输出、子代理记录和文件快照，预览栏会分别列出。顶部显示列表里所有会话的总占用。
 
-**收藏**的会话在按时间排序时单独成组，排在最上面，标题前有 ★；搜"收藏"可以只看收藏。收藏列表存在 `~/.local/share/cck/favorites.json`（设置了 `XDG_DATA_HOME` 时放在它下面），cck 不会为此改动 `~/.claude`。注意：收藏只是标记，Claude Code 仍会按 `cleanupPeriodDays`（默认 30 天）自动删除不活跃的会话，收藏的也一样；预览栏会显示大约还剩几天。想长期保留，在 `~/.claude/settings.json` 里把 `cleanupPeriodDays` 调大，如 `3650`。
+**收藏**的会话在按时间排序时单独成组，排在最上面，标题前有 ★；输入 `'is:fav` 可以只看收藏（见"过滤"）。收藏列表存在 `~/.local/share/cck/favorites.json`（设置了 `XDG_DATA_HOME` 时放在它下面），cck 不会为此改动 `~/.claude`。注意：收藏只是标记，Claude Code 仍会按 `cleanupPeriodDays`（默认 30 天）自动删除不活跃的会话，收藏的也一样；预览栏会显示大约还剩几天。想长期保留，在 `~/.claude/settings.json` 里把 `cleanupPeriodDays` 调大，如 `3650`。
+
+### 过滤
+
+`cck s` 的参数会在打开界面之前先缩小会话范围，`-m`、`-l`、`--json`、`--search` 同样适用（搜索时只读通过过滤的会话）。给了多个参数就要同时满足。界面顶部会显示当前的过滤条件；Ctrl-T 搜内容用的也是过滤后的这批会话。这些参数不能和 `--open`、`--export` 一起用。
+
+| 参数 | 保留 |
+|---|---|
+| `--project <文字>` | 项目路径含这段文字的会话，不分大小写；隐含 `-a` |
+| `--since <时间>` / `--before <时间>` | 最后修改时间不早于 / 早于这个时间：`<N>h`、`<N>d`、`<N>w` 之前，或日期 `YYYY-MM-DD`（当地零点） |
+| `--fav` / `--running` | 收藏的 / 运行中的会话 |
+| `--due` | Claude Code 可能在 7 天内清理的会话（带 ⌛ 的） |
+| `--branch <文字>` | git 分支（取记录里最后一个）含这段文字的会话，不分大小写 |
+
+```sh
+cck s -l --since 3d                 # 最近三天动过的会话
+cck s --json --fav --due            # 快被清理的收藏
+cck s --search "kms" --project shop # 只在一个项目里搜索
+```
+
+在界面里搜标题时，每一行还带有看不见的标签，可以和别的词一起输入；词前加 `'` 表示精确匹配，`!` 表示排除，`|` 表示"或"：
+
+| 标签 | 含义 |
+|---|---|
+| `is:fav` | 收藏 |
+| `is:run` | 运行中 |
+| `is:due` | 7 天内可能被清理 |
+| `p:<名称>` | 项目目录名（项目列里显示的） |
+| `b:<分支>` | git 分支（记录里有时才有） |
+
+例：`'is:fav`、`!is:run`、`'is:due | 'is:fav`、`'p:shop 'b:main redis`。两种界面语言下标签都是这几个英文词；搜内容模式不用标签。
 
 **导出**（Ctrl-E，或 `cck s --export <ID>...`，ID 可以只给开头几位）每个会话写一个 Markdown 文件：开头是标题、ID、项目、时间和恢复命令，后面按顺序是你输入的内容和 Claude 的回复。不含工具调用、工具输出和思考过程，也去掉了 Claude Code 加在你消息里的包装内容（系统提醒、斜杠命令回显等）；Claude 的回复原样保留。Claude Code 压缩上下文时写的摘要也保留，默认折叠。文件名是 `<开始日期>-<标题>-<ID 开头>.md`，同一个会话再导出会覆盖原文件。文件只有你自己能读（权限 600）。cck 新建 `cck-export/` 时会在里面放一个 `.gitignore`：对话里可能有密钥，这个目录又可能就在某个仓库里；要提交就删掉它。导出不会改动 Claude Code 的任何文件。
 
