@@ -20,6 +20,8 @@ pub struct Summary {
     pub first_prompt: Option<String>,
     /// Working directory recorded in the transcript (the real, non-encoded path).
     pub cwd: Option<String>,
+    /// Git branch recorded on the transcript lines; the last non-empty one wins.
+    pub branch: Option<String>,
 }
 
 impl Summary {
@@ -104,6 +106,9 @@ pub fn summarize<R: BufRead>(mut reader: R) -> io::Result<Summary> {
                 }
             }
             continue;
+        }
+        if let Some(b) = git_branch(&line) {
+            summary.branch = Some(b);
         }
         if summary.cwd.is_none()
             && contains(&line, br#""cwd":""#)
@@ -320,6 +325,22 @@ fn collapse_whitespace(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The non-empty value of a `"gitBranch":"..."` field on a line. Scanned as bytes
+/// instead of parsed: most lines carry the field and lines can be megabytes. Quoted
+/// text inside strings is JSON-escaped (`\"gitBranch\"`), so it cannot match. Git ref
+/// names cannot contain `"` or `\`, so the value ends at the next quote.
+fn git_branch(line: &[u8]) -> Option<String> {
+    const KEY: &[u8] = br#""gitBranch":""#;
+    let start = line.windows(KEY.len()).position(|w| w == KEY)? + KEY.len();
+    let rest = &line[start..];
+    let end = rest.iter().position(|&b| b == b'"')?;
+    let value = &rest[..end];
+    if value.is_empty() || value.contains(&b'\\') {
+        return None;
+    }
+    Some(String::from_utf8_lossy(value).into_owned())
+}
+
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
@@ -327,6 +348,22 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn branch_is_the_last_non_empty_git_branch() {
+        let t = concat!(
+            r#"{"type":"user","gitBranch":"main","message":{"content":"hi"}}"#,
+            "\n",
+            r#"{"type":"assistant","gitBranch":"feat/x"}"#,
+            "\n",
+            r#"{"type":"user","gitBranch":""}"#,
+            "\n",
+            r#"{"type":"user","message":{"content":"quotes \"gitBranch\":\"fake\""}}"#,
+            "\n",
+        );
+        assert_eq!(summarize_str(t).branch.as_deref(), Some("feat/x"));
+        assert_eq!(summarize_str(r#"{"type":"user"}"#).branch, None);
+    }
 
     fn summarize_str(s: &str) -> Summary {
         summarize(s.as_bytes()).unwrap()

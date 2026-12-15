@@ -56,7 +56,7 @@ enum Command {
 /// The aliases `s` and `t` are added by `localize`.
 #[derive(Subcommand)]
 enum PublicCommand {
-    Sessions(SessionsArgs),
+    Sessions(Box<SessionsArgs>),
     Tasks(TasksArgs),
     Completions(CompletionsArgs),
     Init(InitArgs),
@@ -92,16 +92,44 @@ struct SessionsArgs {
     menu: bool,
     #[arg(short, long)]
     list: bool,
-    #[arg(long, value_name = "ID", conflicts_with_all = ["menu", "list", "all_projects", "search", "json"])]
+    #[arg(long, value_name = "ID", conflicts_with_all = ["menu", "list", "all_projects", "search", "json", "project", "since", "before", "fav", "running", "due", "branch"])]
     open: Option<String>,
     #[arg(long, value_name = "TEXT", conflicts_with_all = ["menu", "list"])]
     search: Option<String>,
     #[arg(long, conflicts_with = "menu")]
     json: bool,
-    #[arg(long, value_name = "ID", num_args = 1.., conflicts_with_all = ["menu", "list", "open", "search", "json"])]
+    #[arg(long, value_name = "ID", num_args = 1.., conflicts_with_all = ["menu", "list", "open", "search", "json", "project", "since", "before", "fav", "running", "due", "branch"])]
     export: Vec<String>,
     #[arg(long, value_name = "DIR", requires = "export")]
     to: Option<PathBuf>,
+    #[arg(long, value_name = "TEXT")]
+    project: Option<String>,
+    #[arg(long, value_name = "WHEN", value_parser = ui::filter::parse_when_arg)]
+    since: Option<ui::filter::When>,
+    #[arg(long, value_name = "WHEN", value_parser = ui::filter::parse_when_arg)]
+    before: Option<ui::filter::When>,
+    #[arg(long)]
+    fav: bool,
+    #[arg(long)]
+    running: bool,
+    #[arg(long)]
+    due: bool,
+    #[arg(long, value_name = "TEXT")]
+    branch: Option<String>,
+}
+
+impl SessionsArgs {
+    fn filters(&self) -> ui::filter::Filters {
+        ui::filter::Filters {
+            project: self.project.clone(),
+            since: self.since.clone(),
+            before: self.before.clone(),
+            fav: self.fav,
+            running: self.running,
+            due: self.due,
+            branch: self.branch.clone(),
+        }
+    }
 }
 
 fn main() -> Result<()> {
@@ -126,7 +154,7 @@ fn main() -> Result<()> {
     };
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     match cli.command {
-        Command::Public(PublicCommand::Sessions(args)) => sessions(args),
+        Command::Public(PublicCommand::Sessions(args)) => sessions(*args),
         Command::Public(PublicCommand::Completions(args)) => {
             // Localized: descriptions in the script follow the UI language.
             let mut public = public_command(l);
@@ -225,7 +253,14 @@ fn localize(root: clap::Command, l: Lang, visible_aliases: bool) -> clap::Comman
                     .mut_arg("search", |a| a.help(l.help_search()))
                     .mut_arg("json", |a| a.help(l.help_json()))
                     .mut_arg("export", |a| a.help(l.help_export()))
-                    .mut_arg("to", |a| a.help(l.help_to())),
+                    .mut_arg("to", |a| a.help(l.help_to()))
+                    .mut_arg("project", |a| a.help(l.help_project()))
+                    .mut_arg("since", |a| a.help(l.help_since()))
+                    .mut_arg("before", |a| a.help(l.help_before()))
+                    .mut_arg("fav", |a| a.help(l.help_fav()))
+                    .mut_arg("running", |a| a.help(l.help_running()))
+                    .mut_arg("due", |a| a.help(l.help_due()))
+                    .mut_arg("branch", |a| a.help(l.help_branch())),
             )
         })
         .mut_subcommand("tasks", |s| {
@@ -279,18 +314,27 @@ fn sessions(args: SessionsArgs) -> Result<()> {
         let model = ui::Model::load(config, cwd, true)?;
         return ui::export::run(&model, &args.export, args.to.as_deref());
     }
-    let mut model = ui::Model::load(config.clone(), cwd.clone(), args.all_projects)?;
+    let filters = args.filters();
+    let filtered = filters.any();
+    // --project names a project anywhere: look in all of them.
+    let all = args.all_projects || args.project.is_some();
+    let mut model = ui::Model::load_filtered(config.clone(), cwd.clone(), all, filters)?;
     if let Some(query) = &args.search {
         return ui::report::search(&model, query, args.json);
     }
-    // The list, the finder and JSON show leftovers; the menu does not.
-    if !args.menu {
+    // The list, the finder and JSON show leftovers; the menu does not. Leftovers have
+    // no time, favorite or branch to filter by, so filters leave them out.
+    if !args.menu && !filtered {
         model.load_leftovers();
     }
     if args.json {
         return ui::report::print_json(&model);
     }
-    if model.total() == 0 && model.leftovers.is_empty() && !args.all_projects {
+    if filtered && model.total() == 0 {
+        eprintln!("{}", lang().no_sessions_match());
+        std::process::exit(1);
+    }
+    if model.total() == 0 && model.leftovers.is_empty() && !all {
         let dir = config.join("projects").join(encode_project_dir(&cwd));
         eprintln!("{}", lang().no_sessions_here(&dir.display().to_string()));
         std::process::exit(1);

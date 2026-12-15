@@ -17,6 +17,9 @@ M = K * K
 # which keeps the cleanup marks (5 and 3 days left) the same whenever the demo is re-recorded.
 RECORDED_AT = datetime(2026, 12, 14, 12, 30)
 
+# Git branch recorded on the lines of each project's sessions (none for "notes").
+BRANCHES = {"code/shop-api": "feat/idempotency", "code/web-console": "main", "code/cck": "feat/filters"}
+
 # id, project (under HOME), modified, size in bytes, en title, zh title, messages
 # (role, en, zh), favorite
 SESSIONS = [
@@ -143,16 +146,17 @@ def main():
         os.makedirs(cwd, exist_ok=True)
         pdir = os.path.join(claude, "projects", cwd.replace("/", "-").replace(".", "-"))
         os.makedirs(pdir, exist_ok=True)
+        branch = {"gitBranch": BRANCHES[project]} if project in BRANCHES else {}
         body = b""
         for role, en, zh_text in messages:
             text = zh_text if zh else en
             content = text if role == "user" else [{"type": "text", "text": text}]
-            body += line({"type": role, "cwd": cwd, "sessionId": sid,
+            body += line({"type": role, "cwd": cwd, "sessionId": sid, **branch,
                           "message": {"role": role, "content": content}})
         title = line({"type": "ai-title", "aiTitle": title_zh if zh else title_en, "sessionId": sid})
         # Tool output makes up the rest of the transcript, as in real sessions; the
         # preview and the full-text search skip it.
-        shell = {"type": "user", "cwd": cwd, "sessionId": sid, "message": {"role": "user", "content": [
+        shell = {"type": "user", "cwd": cwd, "sessionId": sid, **branch, "message": {"role": "user", "content": [
             {"type": "tool_result", "tool_use_id": "toolu_demo", "content": ""}]}}
         pad = size - len(body) - len(title) - len(line(shell))
         assert pad > 0, (sid, pad)

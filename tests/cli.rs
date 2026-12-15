@@ -528,6 +528,7 @@ fn leftovers_in_the_list_and_in_json() {
     assert_eq!(
         keys,
         [
+            "branch",
             "days_left",
             "dir",
             "favorite",

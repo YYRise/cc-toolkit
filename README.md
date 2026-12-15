@@ -79,6 +79,7 @@ cck s -l                # print the list and exit (default when output is not a 
 cck s --open <ID>       # go to a session without the finder (see "From Claude Code" below)
 cck s --search "kms key" -a  # search message text and print the matches
 cck s -l --json         # JSON output (also with --search)
+cck s --since 3d --fav  # only sessions matching every filter (see "Filters" below)
 cck s --export <ID>...  # export sessions to Markdown in ./cck-export (--to DIR for elsewhere)
 cck --lang en s         # English UI for this run (zh or en)
 cck -v                  # version
@@ -147,7 +148,37 @@ The skill declares `allowed-tools` for three read-only forms, `cck s --json --se
 
 *Size* is what deleting the session frees: the transcript plus its tool outputs, sub-agent transcripts and file snapshots, listed separately in the preview. The header shows the total of every session in the list.
 
-**Favorites** form their own block at the top of the list by time, with ★ before the title; search for "favorite" to see only them. The list is kept in `~/.local/share/cck/favorites.json` (under `XDG_DATA_HOME` if set); cck does not touch `~/.claude` for it. A favorite is only a mark: Claude Code still deletes idle sessions after `cleanupPeriodDays` (default 30 days), favorites too, and the preview shows roughly how many days are left. To keep sessions longer, raise `cleanupPeriodDays` in `~/.claude/settings.json`, e.g. to `3650`.
+**Favorites** form their own block at the top of the list by time, with ★ before the title; type `'is:fav` to see only them (see "Filters"). The list is kept in `~/.local/share/cck/favorites.json` (under `XDG_DATA_HOME` if set); cck does not touch `~/.claude` for it. A favorite is only a mark: Claude Code still deletes idle sessions after `cleanupPeriodDays` (default 30 days), favorites too, and the preview shows roughly how many days are left. To keep sessions longer, raise `cleanupPeriodDays` in `~/.claude/settings.json`, e.g. to `3650`.
+
+### Filters
+
+Flags of `cck s` narrow the sessions before the finder opens, and apply to `-m`, `-l`, `--json` and `--search` too (a search then reads only the sessions that pass). All flags given must match. The finder header shows them; Ctrl-T full-text search uses the same set. They cannot be combined with `--open` or `--export`.
+
+| Flag | Keeps |
+|---|---|
+| `--project <TEXT>` | sessions whose project path contains TEXT, ignoring case; implies `-a` |
+| `--since <WHEN>` / `--before <WHEN>` | last modified at or after / before WHEN: `<N>h`, `<N>d`, `<N>w` ago, or a date `YYYY-MM-DD` (local midnight) |
+| `--fav` / `--running` | favorites / running sessions |
+| `--due` | sessions Claude Code's cleanup may delete within 7 days (the ⌛ ones) |
+| `--branch <TEXT>` | sessions whose git branch (the last one in the transcript) contains TEXT, ignoring case |
+
+```sh
+cck s -l --since 3d                 # what I touched in the last three days
+cck s --json --fav --due            # favorites about to be cleaned up
+cck s --search "kms" --project shop # search one project only
+```
+
+Inside the finder (searching titles), every row also carries hidden tags. Type them with other words; start one with `'` to match it exactly, `!` to exclude it, `|` for "or":
+
+| Tag | Meaning |
+|---|---|
+| `is:fav` | favorite |
+| `is:run` | running |
+| `is:due` | cleanup may delete it within 7 days |
+| `p:<name>` | project directory name (shown in the project column) |
+| `b:<branch>` | git branch, when the transcript has one |
+
+Examples: `'is:fav`, `!is:run`, `'is:due | 'is:fav`, `'p:shop 'b:main redis`. The tags are the same English words in every UI language, and they do not apply in full-text mode.
 
 **Export** (Ctrl-E, or `cck s --export <ID>...`; an ID prefix is enough) writes one Markdown file per session: a head with the title, ID, project, times and the resume command, then what you typed and what Claude replied, in order. Tool calls, tool output and thinking are left out, and so are the wrappers Claude Code adds to your messages (system reminders, slash command echoes); Claude's replies are kept as written. A summary Claude Code wrote when it compacted the conversation is kept, folded. Files are named `<start date>-<title>-<ID start>.md`; exporting the same session again replaces its file. They are readable by you only (mode 600). When cck makes `cck-export/`, it puts a `.gitignore` in it, since conversations may hold secrets and the folder may sit inside a repository; delete it to commit them. cck never changes Claude Code's files to export.
 

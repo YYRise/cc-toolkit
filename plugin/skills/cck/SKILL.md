@@ -26,8 +26,20 @@ or later; if one is rejected as unknown, ask the user to upgrade.
   language (the user may have written in Chinese or English).
 - **By title, recency, size**: `cck s --json -l -a`.
 - Leave out `-a` to stay in the current directory's project.
+- **Narrow it with filters** (cck 0.2.0 or later; all given filters must match): put
+  them after the mode flags, keeping the order above, e.g.
+  `cck s --json -l --since 1d` or `cck s --json --search "<words>" --project shop`.
+  `--since` / `--before` take `<N>h`, `<N>d`, `<N>w` or a date `YYYY-MM-DD`;
+  `--project <text>` matches the project path (and implies `-a`); `--fav`,
+  `--running`, `--due` (cleanup within 7 days) and `--branch <text>` stay in the
+  current project unless you add `-a`.
+  Prefer them to fetching everything and filtering yourself ("what did I do
+  yesterday", "which favorites will be deleted soon", "sessions on branch x").
+  They cannot be combined with `--open` or `--export`. With no match, `-l` exits 1
+  with a message; `--json` prints an empty `sessions` list.
 
-Each session in `sessions` has: `id`, `title`, `project`, `dir`, `modified`
+Each session in `sessions` has: `id`, `title`, `project`, `dir`, `branch` (git
+branch, null if unknown), `modified`
 (local time), `size` (bytes), `running`, `favorite`, `days_left` (days until Claude
 Code's `cleanupPeriodDays` cleanup may delete it); search results add `matches` and
 up to three `snippets` (`role`, `text`).

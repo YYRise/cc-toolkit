@@ -152,9 +152,43 @@ impl Lang {
     pub fn favorites_group(self) -> &'static str {
         self.pick("★ 收藏", "★ Favorites")
     }
-    /// Hidden searchable word on favorite rows.
-    pub fn favorite_word(self) -> &'static str {
-        self.pick("收藏 favorite", "favorite")
+    pub fn invalid_when(self, v: &str) -> String {
+        match self {
+            Lang::Zh => {
+                format!("无法识别的时间 '{v}'：用 <N>h、<N>d、<N>w（如 3d）或日期 YYYY-MM-DD")
+            }
+            Lang::En => {
+                format!("invalid time '{v}': use <N>h, <N>d, <N>w (e.g. 3d) or a date YYYY-MM-DD")
+            }
+        }
+    }
+    /// Label before the active filters in the finder header and the list summary.
+    pub fn active_filters_label(self) -> &'static str {
+        self.pick("过滤", "filter")
+    }
+    pub fn filter_project(self, v: &str) -> String {
+        self.pick("项目", "project").to_string() + ": " + v
+    }
+    pub fn filter_branch(self, v: &str) -> String {
+        self.pick("分支", "branch").to_string() + ": " + v
+    }
+    pub fn filter_since(self, v: &str) -> String {
+        self.pick("自 ", "since ").to_string() + v
+    }
+    pub fn filter_before(self, v: &str) -> String {
+        self.pick("早于 ", "before ").to_string() + v
+    }
+    pub fn filter_fav(self) -> &'static str {
+        self.pick("收藏", "favorites")
+    }
+    pub fn filter_running(self) -> &'static str {
+        self.pick("运行中", "running")
+    }
+    pub fn filter_due(self) -> &'static str {
+        self.pick("即将清理", "due for cleanup")
+    }
+    pub fn no_sessions_match(self) -> &'static str {
+        self.pick("没有符合过滤条件的会话", "No sessions match the filters")
     }
     pub fn preview_favorite(self) -> &'static str {
         self.pick("收藏", "Favorite")
@@ -1123,7 +1157,13 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-X  删除选中的会话，先列出清单并询问 [y/N]；运行中的会话不会被删；
           残留（对话记录已不存在的会话）只在选中时删除，不会顺带清理
           一次删 10 项及以上，或其中有收藏时，要输入数量确认，只按 y 不会删除
-  Esc     退出",
+  Esc     退出
+
+搜标题时，每行还带有看不见的标签，可以和别的词一起输入；词前加 ' 表示精确匹配:
+  is:fav  收藏的会话      is:run  运行中的会话      is:due  离清理不到 7 天的会话
+  p:名称  项目目录名      b:分支  git 分支（记录里有时才有）
+  例：'is:fav    !is:run    'is:due | 'is:fav    'p:shop    'b:main
+  启动时也可用 --fav、--project、--since 等参数先过滤（见 cck s --help）",
             "Keys (fuzzy finder):
   Enter   resume the highlighted session (in its own directory); if it is running,
           switch to its tmux pane or iTerm / Terminal tab, or attach to it if it
@@ -1157,7 +1197,16 @@ Keys of each screen: cck s --help, cck t --help",
           running sessions are never deleted; leftovers (sessions whose
           transcript is gone) are deleted only when selected
           deleting 10 or more at once, or any favorite, asks for the count, not y
-  Esc     quit",
+  Esc     quit
+
+When searching titles, every row also carries hidden tags you can type along with
+other words; a word starting with ' must match exactly:
+  is:fav  favorite sessions    is:run  running sessions
+  is:due  sessions the cleanup may delete within 7 days
+  p:name  project directory    b:name  git branch (when the transcript has one)
+  e.g. 'is:fav    !is:run    'is:due | 'is:fav    'p:shop    'b:main
+  Flags such as --fav, --project and --since filter before the finder opens
+  (see cck s --help)",
         )
     }
     /// Keys of `cck tasks`, after the options in its `--help`.
@@ -1306,6 +1355,42 @@ Without this line cck works as before.",
         self.pick(
             "导出到这个目录（没有就创建）",
             "Export into this directory (made if missing)",
+        )
+    }
+    pub fn help_project(self) -> &'static str {
+        self.pick(
+            "只要项目路径含这段文字的会话（不分大小写；隐含 -a）",
+            "Only sessions whose project path contains this text (ignoring case; implies -a)",
+        )
+    }
+    pub fn help_since(self) -> &'static str {
+        self.pick(
+            "只要这个时间之后修改过的会话：<N>h、<N>d、<N>w 或日期 YYYY-MM-DD",
+            "Only sessions modified since then: <N>h, <N>d, <N>w or a date YYYY-MM-DD",
+        )
+    }
+    pub fn help_before(self) -> &'static str {
+        self.pick(
+            "只要这个时间之前修改的会话：<N>h、<N>d、<N>w 或日期 YYYY-MM-DD",
+            "Only sessions last modified before then: <N>h, <N>d, <N>w or a date YYYY-MM-DD",
+        )
+    }
+    pub fn help_fav(self) -> &'static str {
+        self.pick("只要收藏的会话", "Only favorite sessions")
+    }
+    pub fn help_running(self) -> &'static str {
+        self.pick("只要运行中的会话", "Only running sessions")
+    }
+    pub fn help_due(self) -> &'static str {
+        self.pick(
+            "只要 Claude Code 可能在 7 天内清理的会话（带 ⌛ 的）",
+            "Only sessions Claude Code's cleanup may delete within 7 days (marked ⌛)",
+        )
+    }
+    pub fn help_branch(self) -> &'static str {
+        self.pick(
+            "只要 git 分支名含这段文字的会话（不分大小写）",
+            "Only sessions whose git branch contains this text (ignoring case)",
         )
     }
     pub fn help_json(self) -> &'static str {

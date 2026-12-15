@@ -28,6 +28,8 @@ struct SessionJson<'a> {
     project: String,
     /// Directory the session ran in, if recorded.
     dir: Option<&'a str>,
+    /// Git branch recorded in the transcript (the last one), null if unknown.
+    branch: Option<&'a str>,
     /// Last change, local time.
     modified: String,
     /// Bytes deleting it would free (transcript and attachments).
@@ -116,6 +118,7 @@ fn session_json<'a>(model: &Model, s: &'a Session, g: &'a Group) -> SessionJson<
         title: &s.title,
         project: project_label(g),
         dir: s.cwd.as_deref().or(g.cwd.as_deref()),
+        branch: s.branch.as_deref(),
         modified: DateTime::<Local>::from(s.modified)
             .format("%Y-%m-%d %H:%M")
             .to_string(),

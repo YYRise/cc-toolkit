@@ -2,6 +2,7 @@
 //! They share the [`Model`] and the delete confirmation flow.
 
 pub mod export;
+pub mod filter;
 pub mod fuzzy;
 pub mod hints;
 pub mod leftovers;
@@ -45,6 +46,8 @@ pub struct Model {
     pub leftovers_unreadable: Option<PathBuf>,
     /// Whether `reload` looks for leftovers again.
     with_leftovers: bool,
+    /// Sessions these reject are dropped on every load.
+    pub filters: filter::Filters,
 }
 
 /// What a block of the list is headed by.
@@ -66,6 +69,16 @@ pub enum Sort {
 
 impl Model {
     pub fn load(config: PathBuf, cwd: PathBuf, all: bool) -> Result<Self> {
+        Self::load_filtered(config, cwd, all, filter::Filters::default())
+    }
+
+    /// As [`Model::load`], keeping only the sessions `filters` accept.
+    pub fn load_filtered(
+        config: PathBuf,
+        cwd: PathBuf,
+        all: bool,
+        filters: filter::Filters,
+    ) -> Result<Self> {
         let mut model = Model {
             cleanup_days: cleanup_period_days(&config),
             config,
@@ -78,6 +91,7 @@ impl Model {
             leftovers: Vec::new(),
             leftovers_unreadable: None,
             with_leftovers: false,
+            filters,
         };
         model.reload()?;
         Ok(model)
@@ -99,6 +113,7 @@ impl Model {
             leftovers: Vec::new(),
             leftovers_unreadable: None,
             with_leftovers: false,
+            filters: filter::Filters::default(),
         };
         model.reload()?;
         Ok(model)
@@ -113,6 +128,7 @@ impl Model {
         self.groups = session::group_by_project(session::load(&self.config, &scope)?);
         self.running = running_session_ids(&self.config);
         self.reload_favorites();
+        self.apply_filters();
         if self.with_leftovers {
             self.find_leftovers();
         }
@@ -236,7 +252,12 @@ impl Model {
         let l = lang();
         let summary = l.list_summary(self.total(), self.groups.len(), self.all);
         let usage = l.usage(&human_size(self.total_bytes()));
-        format!("{}   {summary} · {usage}", self.scope_label())
+        let mut line = format!("{}   {summary} · {usage}", self.scope_label());
+        if self.filters.any() {
+            line += " · ";
+            line += &self.filters.describe();
+        }
+        line
     }
 
     /// The project shown, or "all projects".
@@ -257,6 +278,10 @@ impl Model {
             l.usage(&human_size(self.total_bytes())),
             l.sort_label(self.sort)
         );
+        if self.filters.any() {
+            label += " · ";
+            label += &self.filters.describe();
+        }
         let n = self.leftovers.len();
         if self.leftovers_unreadable.is_some() {
             label += " · ";
@@ -765,6 +790,7 @@ mod tests {
             extra,
             title: String::new(),
             cwd: None,
+            branch: None,
         }
     }
 
@@ -781,6 +807,7 @@ mod tests {
             leftovers: Vec::new(),
             leftovers_unreadable: None,
             with_leftovers: false,
+            filters: Default::default(),
         }
     }
 
