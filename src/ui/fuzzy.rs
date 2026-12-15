@@ -2049,8 +2049,14 @@ mod tests {
             assert!(!found.iter().any(|row| is_header(row)), "{query}");
             assert_eq!(found.len(), sessions, "{query}");
         }
-        // Words only a header had, such as its count, now find nothing.
-        assert!(found(&lang().session_count(1)).is_empty());
+        // Words only a header had, such as its count, now find nothing. Each word exact,
+        // because the hidden tags give a fuzzy "1 session" letters to string together.
+        let count: Vec<String> = lang()
+            .session_count(1)
+            .split_whitespace()
+            .map(|word| format!("'{word}"))
+            .collect();
+        assert!(found(&count.join(" ")).is_empty());
     }
 
     #[test]
