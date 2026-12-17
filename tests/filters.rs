@@ -225,3 +225,41 @@ fn invalid_when_and_conflicts_are_clap_errors() {
         assert!(err.contains("cannot be used with"), "{args:?}: {err}");
     }
 }
+
+#[test]
+fn new_tab_needs_open() {
+    let config = fixture();
+    let out = cck(config.path(), &["s", "--new-tab"]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("--open"), "{err}");
+}
+
+/// The current session is recognised before anything is typed or opened.
+#[test]
+fn opening_the_current_session_does_nothing() {
+    let config = fixture();
+    let cwd = tempfile::tempdir().unwrap();
+    for lang in ["en", "zh"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_cck"))
+            .args(["s", "--lang", lang, "--open", &SHOP_NEW[..8]])
+            .current_dir(cwd.path())
+            .env("CLAUDE_CONFIG_DIR", config.path())
+            .env("XDG_DATA_HOME", config.path().join("xdg-data"))
+            .env("CLAUDECODE", "1")
+            .env("CLAUDE_CODE_SESSION_ID", SHOP_NEW)
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .env("PATH", "/nonexistent")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{lang}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        let want = if lang == "en" {
+            "current session"
+        } else {
+            "当前会话"
+        };
+        assert!(text.contains(want) && text.contains(SHOP_NEW), "{text}");
+    }
+}

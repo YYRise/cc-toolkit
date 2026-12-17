@@ -13,6 +13,7 @@ pub mod shells;
 pub mod terminal;
 pub mod terminal_app;
 pub mod tmux;
+pub mod typein;
 
 use std::path::{Path, PathBuf};
 

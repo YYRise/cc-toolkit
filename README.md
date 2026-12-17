@@ -137,10 +137,10 @@ The plugin has two parts:
 |---|---|
 | running | switch to its tmux pane or iTerm / Terminal tab (a tmux session no terminal shows is attached in a new tab); if none has it, fail instead of opening a second copy |
 | running in the background | `claude attach` in a new iTerm tab or tmux window |
-| not running, of the current directory | print `/resume <id>`; enter it in Claude Code to switch in place |
+| not running, of the current directory | from Claude Code in tmux or iTerm: type `/resume <id>` into the current tab if its input box is empty, and Claude Code switches in place when the reply ends (`--new-tab` opens a new tab instead); otherwise print and copy `/resume <id>` to enter yourself |
 | not running, of another directory | `cd <dir> && claude --resume <id>` in a new iTerm tab or tmux window |
 
-Claude Code's `/resume` only switches to sessions of its own directory; others can only be opened in a new terminal, hence the last two rows. A new tab opens next to cck: inside tmux a new window of its tmux session, in iTerm a new tab. Elsewhere (Terminal cannot open tabs from a script) the command is copied to the clipboard and printed. If macOS asks whether to allow controlling iTerm or Terminal, allow it.
+Claude Code's `/resume` only switches to sessions of its own directory; others can only be opened in a new terminal, hence the last two rows. The typing goes only to the pane or tab of the `claude` process that runs the command, found by its terminal device, and only the text `/resume` plus the full session ID read from disk; with text in the input box, or if anything is unclear, nothing is typed. In iTerm a grey suggestion in the box also counts as text. The session that is already current is reported as such. Needs the release after 0.2.0. A new tab opens next to cck: inside tmux a new window of its tmux session, in iTerm a new tab. Elsewhere (Terminal cannot open tabs from a script) the command is copied to the clipboard and printed. If macOS asks whether to allow controlling iTerm or Terminal, allow it.
 
 The skill declares `allowed-tools` for three read-only forms, `cck s --json --search`, `cck s --json -l` and `cck s --open`, so these run without asking while the skill is in use; `settings.json` needs no change. Export (`--export`) is not among them: it writes whole conversations to disk, so Claude Code asks first. Deleting takes Ctrl-X (or Enter with rows selected) and a confirmation in the finder. In non-interactive `claude -p` runs, also allow the skill itself (`--allowedTools "Skill(cck:cck)"`).
 

@@ -173,10 +173,10 @@ Claude Code 2.1.275 之前的版本分两步：`/plugin marketplace add YYRise/c
 |---|---|
 | 正在运行 | 切换到它所在的 tmux 窗格或 iTerm / Terminal 标签（没有终端在显示它所在的 tmux 会话时，在新标签中接入）；找不到就报错退出，不会再打开一份 |
 | 后台运行 | 在新的 iTerm 标签或 tmux 窗口中 `claude attach` |
-| 没在运行，属于当前目录 | 输出 `/resume <id>`，在 Claude Code 输入框里执行，当前窗口直接切过去 |
+| 没在运行，属于当前目录 | 在 tmux 或 iTerm 里的 Claude Code 中，输入框为空时直接向当前标签键入 `/resume <id>`，本轮回复结束后原地切换（加 `--new-tab` 改为开新标签）；否则输出并复制 `/resume <id>`，由你自己输入 |
 | 没在运行，属于别的目录 | 在新的 iTerm 标签或 tmux 窗口中 `cd <目录> && claude --resume <id>` |
 
-Claude Code 的 `/resume` 只能切到当前目录的会话，别的目录的会话只能在新终端里打开，所以有后两种区别。新标签开在 cck 旁边：在 tmux 里是 cck 所在会话的新窗口，在 iTerm 里是新标签；其他情况（Terminal 无法用脚本打开标签）命令会复制到剪贴板并打印出来。如果 macOS 询问是否允许控制 iTerm 或 Terminal，选允许。
+Claude Code 的 `/resume` 只能切到当前目录的会话，别的目录的会话只能在新终端里打开，所以有后两种区别。键入只发给运行这条命令的 `claude` 进程所在的窗格或标签（按终端设备匹配），内容只有 `/resume` 加从磁盘读到的完整会话 ID；输入框里有字、或有任何一步拿不准，就不键入。iTerm 里输入框的灰色建议也算有字。目标是当前会话时只会提示。需要 0.2.0 之后的版本。新标签开在 cck 旁边：在 tmux 里是 cck 所在会话的新窗口，在 iTerm 里是新标签；其他情况（Terminal 无法用脚本打开标签）命令会复制到剪贴板并打印出来。如果 macOS 询问是否允许控制 iTerm 或 Terminal，选允许。
 
 skill 的 `allowed-tools` 只放行三种只读写法：`cck s --json --search`、`cck s --json -l` 和 `cck s --open`，只在这个 skill 用到时不用每次确认，不需要改 `settings.json`。导出（`--export`）不在其中：它会把完整对话写到磁盘上，所以 Claude Code 会先问你。删除只能在界面里按 Ctrl-X（或选中后按 Enter）并确认。用 `claude -p` 非交互运行时，还要放行 skill 本身（`--allowedTools "Skill(cck:cck)"`）。
 

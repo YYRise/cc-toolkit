@@ -519,13 +519,38 @@ impl Lang {
             Lang::En => format!("Could not control {app}: {err}"),
         }
     }
-    /// For `--open` from Claude Code, when the session belongs to the current directory.
-    pub fn slash_resume(self, id: &str) -> String {
-        match self {
-            Lang::Zh => format!("会话属于当前目录，在 Claude Code 中输入：\n/resume {id}"),
-            Lang::En => format!(
-                "The session belongs to this directory. In Claude Code, enter:\n/resume {id}"
+    /// For `--open` from Claude Code, when the session belongs to the current
+    /// directory but could not be switched to by typing: hand over the command.
+    pub fn slash_resume(self, id: &str, copied: bool) -> String {
+        match (self, copied) {
+            (Lang::Zh, true) => format!(
+                "会话属于当前目录，没能自动键入。在 Claude Code 中输入（已复制到剪贴板）：\n/resume {id}"
             ),
+            (Lang::Zh, false) => {
+                format!("会话属于当前目录，没能自动键入。在 Claude Code 中输入：\n/resume {id}")
+            }
+            (Lang::En, true) => format!(
+                "The session belongs to this directory but could not be typed in for you. In Claude Code, enter (copied to the clipboard):\n/resume {id}"
+            ),
+            (Lang::En, false) => format!(
+                "The session belongs to this directory but could not be typed in for you. In Claude Code, enter:\n/resume {id}"
+            ),
+        }
+    }
+    /// `--open` typed `/resume <id>` into the terminal Claude Code runs in.
+    pub fn typed_resume(self, id: &str) -> String {
+        match self {
+            Lang::Zh => format!("已在当前标签键入 /resume {id}，本轮回复结束后切换"),
+            Lang::En => format!(
+                "Typed /resume {id} into this tab; Claude Code switches when this reply ends"
+            ),
+        }
+    }
+    /// `--open` was given the session Claude Code is running right now.
+    pub fn is_current_session(self, id: &str) -> String {
+        match self {
+            Lang::Zh => format!("{id} 就是当前会话，无需切换"),
+            Lang::En => format!("{id} is the current session; nothing to switch to"),
         }
     }
     pub fn open_not_found(self, id: &str) -> String {
@@ -1326,12 +1351,21 @@ Without this line cck works as before.",
             "进入会话（可只给 ID 开头几位），供 Claude Code 等无法用界面的场合：\n\
              正在运行的切到它所在的 tmux 窗格或 iTerm / Terminal 标签；\n\
              否则在新标签（tmux 里是新窗口）恢复；\n\
-             在 Claude Code 里且会话属于当前目录时，给出 /resume 命令",
+             在 Claude Code 里且会话属于当前目录时，在 tmux 或 iTerm 中直接向当前标签\n\
+             键入 /resume（输入框为空时；本轮结束后切换），否则给出 /resume 命令",
             "Go to a session (an ID prefix is enough), for places like Claude Code where\n\
              the finder cannot run: switch to its tmux pane or iTerm / Terminal tab if it\n\
              is running, otherwise resume it in a new tab (a new window inside tmux); from\n\
-             Claude Code, for a session of the current directory, print the /resume\n\
-             command instead",
+             Claude Code, for a session of the current directory, in tmux or iTerm type\n\
+             /resume into the current tab (if its input box is empty; it switches when\n\
+             the reply ends), otherwise print the /resume command",
+        )
+    }
+    pub fn help_new_tab(self) -> &'static str {
+        self.pick(
+            "配合 --open：即使会话属于当前目录，也在新标签中打开，不在原地切换",
+            "With --open: open the session in a new tab even if it belongs to the current\n\
+             directory, instead of switching in place",
         )
     }
     pub fn help_search(self) -> &'static str {
