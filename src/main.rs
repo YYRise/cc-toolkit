@@ -94,6 +94,8 @@ struct SessionsArgs {
     list: bool,
     #[arg(long, value_name = "ID", conflicts_with_all = ["menu", "list", "all_projects", "search", "json", "project", "since", "before", "fav", "running", "due", "branch"])]
     open: Option<String>,
+    #[arg(long, requires = "open")]
+    new_tab: bool,
     #[arg(long, value_name = "TEXT", conflicts_with_all = ["menu", "list"])]
     search: Option<String>,
     #[arg(long, conflicts_with = "menu")]
@@ -250,6 +252,7 @@ fn localize(root: clap::Command, l: Lang, visible_aliases: bool) -> clap::Comman
                     .mut_arg("menu", |a| a.help(l.help_menu()))
                     .mut_arg("list", |a| a.help(l.help_list()))
                     .mut_arg("open", |a| a.help(l.help_open()))
+                    .mut_arg("new_tab", |a| a.help(l.help_new_tab()))
                     .mut_arg("search", |a| a.help(l.help_search()))
                     .mut_arg("json", |a| a.help(l.help_json()))
                     .mut_arg("export", |a| a.help(l.help_export()))
@@ -308,7 +311,7 @@ fn sessions(args: SessionsArgs) -> Result<()> {
     let cwd = project_cwd(&config)?;
     if let Some(id) = &args.open {
         let model = ui::Model::load(config, cwd.clone(), true)?;
-        return ui::open::run(&model, id, &cwd);
+        return ui::open::run(&model, id, &cwd, args.new_tab);
     }
     if !args.export.is_empty() {
         let model = ui::Model::load(config, cwd, true)?;

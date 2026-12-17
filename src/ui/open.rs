@@ -12,7 +12,7 @@ use crate::claude::running::live_registrations;
 use crate::claude::same_dir;
 use crate::claude::session::{Group, Session};
 use crate::claude::terminal::{self, Opener, Probe, Route, Tab};
-use crate::claude::{iterm, terminal_app, tmux};
+use crate::claude::{iterm, terminal_app, tmux, typein};
 use crate::i18n::{Lang, lang};
 use anyhow::{Result, anyhow, bail};
 use std::ffi::{OsStr, OsString};
@@ -204,10 +204,17 @@ pub fn in_new_tab(model: &Model, s: &Session, group_cwd: Option<&str>) -> Result
 }
 
 /// `cck sessions --open <id>`. `model` covers every project; `cwd` is the caller's
-/// project directory.
-pub fn run(model: &Model, id: &str, cwd: &Path) -> Result<()> {
+/// project directory. `new_tab`: open a session of `cwd` in a new tab as well, instead
+/// of switching to it in place.
+pub fn run(model: &Model, id: &str, cwd: &Path, new_tab_wanted: bool) -> Result<()> {
     let l = lang();
     let (s, g) = find(model, id)?;
+    // Switching to the session that runs this very command would open the picker of
+    // `/resume` and swallow what is typed after it.
+    if in_claude_code() && is_current_session(&s.id, std::env::var("CLAUDE_CODE_SESSION_ID").ok()) {
+        println!("{}", l.is_current_session(&s.id));
+        return Ok(());
+    }
     let msg = match place_of(model, &s.id) {
         Place::Running { pid, tty } => match reach(pid, tty.as_deref())? {
             Reach::There(m) => m,
@@ -220,8 +227,13 @@ pub fn run(model: &Model, id: &str, cwd: &Path) -> Result<()> {
             // Claude Code's /resume switches in place, but only to sessions of its
             // own directory; for others a new tab is the only way in.
             let here = plan.dir.as_deref().is_some_and(|d| same_dir(d, cwd));
-            if here && in_claude_code() {
-                l.slash_resume(&s.id)
+            if here && in_claude_code() && !new_tab_wanted {
+                match typein::resume_in_place(&s.id) {
+                    typein::Typed::Yes => l.typed_resume(&s.id),
+                    typein::Typed::No => {
+                        l.slash_resume(&s.id, copy_to_clipboard(&format!("/resume {}", s.id)))
+                    }
+                }
             } else {
                 new_tab(&plan.launch())?.message()
             }
@@ -229,6 +241,11 @@ pub fn run(model: &Model, id: &str, cwd: &Path) -> Result<()> {
     };
     println!("{msg}");
     Ok(())
+}
+
+/// True if `id` is the session Claude Code reports as its own (`own`).
+fn is_current_session(id: &str, own: Option<String>) -> bool {
+    own.is_some_and(|o| !o.trim().is_empty() && o.trim().eq_ignore_ascii_case(id))
 }
 
 /// True inside a Claude Code session (it sets `CLAUDECODE=1` for its commands).
@@ -282,6 +299,19 @@ mod tests {
             l.opened_in(l.iterm_tab(), "x"),
             "Running in a new iTerm tab: x"
         );
+    }
+
+    #[test]
+    fn recognises_the_current_session() {
+        let id = "0123abcd-0000-4000-8000-00000000beef";
+        assert!(is_current_session(id, Some(id.to_string())));
+        assert!(is_current_session(
+            id,
+            Some(format!(" {}\n", id.to_uppercase()))
+        ));
+        assert!(!is_current_session(id, None));
+        assert!(!is_current_session(id, Some(String::new())));
+        assert!(!is_current_session(id, Some("other".into())));
     }
 
     #[test]

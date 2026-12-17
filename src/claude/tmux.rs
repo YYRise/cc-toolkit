@@ -311,6 +311,28 @@ fn new_window_args(
     args
 }
 
+/// What pane `pane` shows, with colour and style sequences (`capture-pane -p -e`).
+pub fn capture(socket: &Path, pane: &str) -> Result<String> {
+    if !is_pane_id(pane) {
+        bail!("not a pane id: {pane}");
+    }
+    run(socket, &["capture-pane", "-p", "-e", "-t", pane])
+}
+
+/// Pause between the text and Enter. Claude Code may take a moment to settle a long
+/// paste; 0 to 0.5 s all worked, this leaves room.
+const BEFORE_ENTER: Duration = Duration::from_millis(300);
+
+/// Types `text` into pane `pane` literally, then presses Enter as a separate call.
+pub fn type_line(socket: &Path, pane: &str, text: &str) -> Result<()> {
+    if !is_pane_id(pane) {
+        bail!("not a pane id: {pane}");
+    }
+    run(socket, &["send-keys", "-t", pane, "-l", "--", text])?;
+    thread::sleep(BEFORE_ENTER);
+    run(socket, &["send-keys", "-t", pane, "Enter"]).map(drop)
+}
+
 fn run(socket: &Path, args: &[impl AsRef<OsStr>]) -> Result<String> {
     let mut cmd = Command::new("tmux");
     // -u: outside tmux and without a UTF-8 locale, tmux prints every tab and
@@ -586,5 +608,64 @@ mod tests {
         assert_eq!(out.status.code(), Some(3));
         assert_eq!(out.stdout, b"out\n");
         assert_eq!(out.stderr, b"err\n");
+    }
+
+    /// Types into a pane of a private tmux server (own socket, no config) that runs
+    /// `cat`, never into a real pane. Skipped without tmux.
+    #[test]
+    fn types_a_line_into_a_private_server() {
+        struct Server(PathBuf);
+        impl Drop for Server {
+            fn drop(&mut self) {
+                let _ = Command::new("tmux")
+                    .arg("-S")
+                    .arg(&self.0)
+                    .arg("kill-server")
+                    .env_remove("TMUX")
+                    .output();
+            }
+        }
+        let dir = tempfile::Builder::new()
+            .prefix("cck")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = dir.path().join("s");
+        let started = Command::new("tmux")
+            .arg("-S")
+            .arg(&socket)
+            .args([
+                "-f",
+                "/dev/null",
+                "new-session",
+                "-d",
+                "-x",
+                "80",
+                "-y",
+                "10",
+                "cat",
+            ])
+            .env_remove("TMUX")
+            .output();
+        if !started.is_ok_and(|o| o.status.success()) {
+            eprintln!("tmux not available: skipped");
+            return;
+        }
+        let _guard = Server(socket.clone());
+        let panes = query(&socket).unwrap().panes;
+        assert_eq!(panes.len(), 1);
+        let id = panes[0].id.clone();
+        type_line(&socket, &id, "/resume 0123abcd-beef").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            // cat echoes the line once the Enter has arrived: it shows twice.
+            let screen = capture(&socket, &id).unwrap();
+            if screen.matches("/resume 0123abcd-beef").count() == 2 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "not typed: {screen:?}");
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(capture(&socket, "not-a-pane").is_err());
+        assert!(type_line(&socket, "$1", "x").is_err());
     }
 }

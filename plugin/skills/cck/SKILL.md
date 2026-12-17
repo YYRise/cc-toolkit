@@ -77,10 +77,19 @@ candidates as text and ask for the id instead.
 ## Open
 
 Run `cck s --open <id>` (an id prefix of 8+ characters is enough) and act on what it
-prints:
+prints. For a session of the current directory it tries to switch in place by typing
+`/resume <id>` into this terminal (tmux or iTerm only, and only if the input box is
+empty); this needs the next cck release after 0.2.0. If the user asks for a new tab
+instead, run `cck s --open <id> --new-tab` (flag after the id).
 
-- `/resume <id>`: the session belongs to this directory. Tell the user to type that
-  line into Claude Code; you cannot run slash commands.
+- "Typed /resume ... switches when this reply ends": the switch is queued and happens
+  once your reply is finished. Tell the user so and end your reply; do not start more
+  work, and do not type the command again.
+- "... is the current session": nothing to do; say so.
+- `/resume <id>` with "could not be typed in for you": the session belongs to this
+  directory but typing was not possible (other terminal, text in the input box, an
+  error). Tell the user to type that line into Claude Code (it is on the clipboard
+  when it says so); you cannot run slash commands.
 - It opened a new tab (an iTerm tab, or a tmux window when you run inside tmux), or
   switched to the tab or tmux pane the session runs in: say so.
 - Neither iTerm nor tmux: it printed the command (and copied it); give it to the

@@ -28,7 +28,7 @@ pub fn tty_of(pid: i64) -> Option<String> {
 
 /// `/dev/<name>` for a terminal name as `ps` prints it (`ttys004`, `pts/3`); `None`
 /// for `??` (no terminal) and anything unexpected.
-fn tty_path(name: &str) -> Option<String> {
+pub fn tty_path(name: &str) -> Option<String> {
     let rest = name
         .strip_prefix("tty")
         .or_else(|| name.strip_prefix("pts/"))?;
