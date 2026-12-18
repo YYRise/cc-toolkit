@@ -85,6 +85,8 @@ cck --lang en s         # English UI for this run (zh or en)
 cck -v                  # version
 ```
 
+The bar at the top of the finder shows the keys in common use on one line: `Enter resume  Ctrl-V tab  Ctrl-T text  Ctrl-O fav  Tab select  Ctrl-X delete  ?/F1 help  Esc quit` (in message-text mode, Ctrl-T reads `titles`). The rest, with the search syntax, is on the help page: press `?` when the search box is empty (with text in it, `?` is a character of the query), or F1 or Ctrl-H at any time. The page fills the screen and scrolls with ↑ ↓, j/k, PgUp/PgDn, Space, g/G and Home/End; q or Esc returns to the list, with the search, the highlighted session and the title / message-text mode as they were (selected rows are not kept). Ctrl-H no longer deletes a character: Backspace does, as before (a terminal that sends Ctrl-H for Backspace would open the help page).
+
 Fuzzy finder keys:
 
 | Key | Action |
@@ -95,8 +97,8 @@ Fuzzy finder keys:
 | Ctrl-V | open the highlighted session in a new iTerm tab (a new window inside tmux) and keep the list, to open more (also Alt-Enter when iTerm's Option key sends Esc+) |
 | Ctrl-F | resume as a fork (`--fork-session`): a new session id, the original stays as it was |
 | Ctrl-Y | copy the resume command (`cd <dir> && claude --resume <id>`) to the clipboard |
-| Ctrl-T | switch between searching titles and searching message text |
-| Ctrl-S | switch between sorting by time and by size; by size, sessions of all projects form one list, largest first, with leftovers (sessions with no transcript left; see *What gets deleted* below) among them |
+| Ctrl-T | switch between searching titles and searching message text; in message text every word is an exact match, and the hidden tags (`is:fav`, `p:`, ...) do not work |
+| Ctrl-S | switch between sorting by time and by size (only when searching titles); by size, sessions of all projects form one list, largest first, with leftovers (sessions with no transcript left; see *What gets deleted* below) among them |
 | Ctrl-O | mark / unmark the selected sessions as favorites (the highlighted one if none is selected) |
 | Ctrl-E | export the selected sessions (the highlighted one if none is selected) to Markdown in `cck-export/` under the current directory; see *Export* below |
 | Tab | select / unselect (multi-select) |
@@ -105,7 +107,8 @@ Fuzzy finder keys:
 | Alt-↑ Alt-↓ | scroll the preview (skim's Shift-↑ / Shift-↓) |
 | Ctrl-A | select every row shown; when all are selected, unselect them; a partial selection is inverted. Filter first to narrow it down: listing every project (`-a`), `'shop-api` in the title list keeps each session whose title or project path contains shop-api, those of a project named shop-api-v2 too; without the `'`, fuzzy matching also catches loosely related titles. Before you confirm a delete, read the list Ctrl-X shows |
 | Ctrl-X | delete the selected sessions and leftovers, or the highlighted one if none is selected (asks first; 10 or more at once, or any favorite among them, asks you to type the count) |
-| Esc | quit |
+| ? F1 Ctrl-H | the help page (`?` only when the search box is empty) |
+| Esc | quit (Ctrl-D and Ctrl-G quit too) |
 
 Resuming replaces `cck` with `claude`, so when Claude Code exits you are back in your shell. If the session's directory no longer exists, it is resumed from the current directory. A running session is not resumed a second time (two processes would write one transcript):
 

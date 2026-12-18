@@ -6,7 +6,7 @@ use super::filter::row_tags;
 use super::leftovers::LeftoverItem;
 use super::open::{self, Reach, Went};
 use super::theme::{self, Seg};
-use super::{EXPIRY_ANSI, SOON_DAYS, export, hints, picked, range};
+use super::{EXPIRY_ANSI, SOON_DAYS, export, helppage, hints, picked, range};
 use super::{
     Heading, Marked, Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset,
     project_label, project_label_of, prompt, running_mark, toggle_favorites,
@@ -24,14 +24,17 @@ use chrono::{DateTime, Local};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use rayon::prelude::*;
+use skim::binds::SkimEvent;
 use skim::item::MatchedItem;
 use skim::prelude::*;
+use skim::tui::actions::ActionCallback;
 use skim::tui::options::TuiLayout;
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::BufReader;
 use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 use unicode_width::UnicodeWidthStr;
 
@@ -399,6 +402,7 @@ enum Act {
     Favorite,
     NewTab,
     Export,
+    Help,
 }
 
 /// Keys besides Enter. Each closes skim and reports itself through `accept(<key>)`.
@@ -416,6 +420,24 @@ const KEY_BINDS: [(&str, Act); 9] = [
     ("ctrl-s", Act::Sort),
     // skim's "end of line" for the query; End does that too.
     ("ctrl-e", Act::Export),
+];
+
+/// What the help keys close skim with: `accept(help)`. Not a key name, so no key can
+/// send it; the same for the three keys.
+const HELP: &str = "help";
+
+/// Keys that open the help page. F1 and Ctrl-H work any time; `?` only with nothing
+/// typed, else it is a character of the query: skim reads `if-…(a+b)` as "if so a,
+/// else b" (see `PAST_HEADER`), so the then branch types the `?` and the else branch
+/// closes skim.
+///
+/// skim has Ctrl-H as backspace by default, which this replaces. The terminal's
+/// Backspace key is a key of its own (0x7f, `bspace`), which keeps deleting. A
+/// terminal that sends 0x08 for Backspace would open the help page instead.
+const HELP_BINDS: [&str; 3] = [
+    "f1:accept(help)",
+    "ctrl-h:accept(help)",
+    "?:if-query-not-empty(add-char(?)+accept(help))",
 ];
 
 /// skim actions bound as they are, in both modes. Typing puts the cursor back on the
@@ -447,6 +469,7 @@ fn binds(content: bool, header_first: bool) -> Vec<String> {
         .iter()
         .filter(|(_, a)| !(content && *a == Act::Sort))
         .map(|(k, _)| format!("{k}:accept({k})"))
+        .chain(HELP_BINDS.iter().map(|b| b.to_string()))
         .chain(SKIM_BINDS.iter().map(|b| b.to_string()))
         .chain(range::BINDS.iter().map(|b| b.to_string()))
         .chain(header_first.then(|| PAST_HEADER.to_string()))
@@ -466,6 +489,7 @@ fn act_of(event: &Event) -> Act {
     match event {
         // Enter with rows selected (see `picked`): as Ctrl-X.
         Event::Action(Action::Accept(Some(key))) if key == picked::PICKED => Act::Delete,
+        Event::Action(Action::Accept(Some(key))) if key == HELP => Act::Help,
         Event::Action(Action::Accept(Some(key))) => KEY_BINDS
             .iter()
             .find(|(k, _)| k == key)
@@ -483,6 +507,8 @@ pub fn run(model: &mut Model) -> Result<()> {
     let mut index: Option<Vec<Arc<ContentRow>>> = None;
     // One line for the next header, e.g. why a key did nothing.
     let mut notice: Option<&str> = None;
+    // The row the cursor was on when the help page was opened, to put it back there.
+    let mut cursor_row: Option<String> = None;
     loop {
         if model.total() == 0 && model.leftovers.is_empty() {
             println!("{}", l.no_sessions_left());
@@ -540,6 +566,9 @@ pub fn run(model: &mut Model) -> Result<()> {
         let mut options = builder.build().map_err(|e| anyhow!("skim options: {e}"))?;
         range::install(&mut options, &items);
         picked::install(&mut options);
+        if let Some(key) = cursor_row.take() {
+            restore_cursor(&mut options, key);
+        }
         hints::install(&mut options, keys, move |k| {
             let h = theme::header(&scope, &counts, k);
             if color { h } else { strip_ansi(&h) }
@@ -561,6 +590,11 @@ pub fn run(model: &mut Model) -> Result<()> {
                     Mode::Titles => Mode::Content,
                     Mode::Content => Mode::Titles,
                 };
+                continue;
+            }
+            Act::Help => {
+                cursor_row = output.current.as_ref().and_then(row_key);
+                helppage::show()?;
                 continue;
             }
             Act::Sort => {
@@ -729,6 +763,60 @@ pub fn run(model: &mut Model) -> Result<()> {
             }
         }
     }
+}
+
+/// Identifies a row across runs of skim (rows are made anew each time): the session
+/// of a session or leftover row; the session and the text of a message row.
+fn row_key(m: &MatchedItem) -> Option<String> {
+    if let Some(r) = m.downcast_item::<SessionRow>() {
+        return Some(r.id.clone());
+    }
+    if let Some(r) = m.downcast_item::<ContentRow>() {
+        return Some(format!("{}\0{}", r.id, r.text));
+    }
+    row_leftover_id(m)
+}
+
+/// Puts the cursor on the row with `key` once the list is drawn, as the list was
+/// when skim was closed for the help page. Tries on each `result` (a search done)
+/// until the row is found; typing is `change`, which gives it up, so it never pulls
+/// the cursor back from a later search. Bound after `PAST_HEADER`, which it
+/// overrides.
+fn restore_cursor(options: &mut SkimOptions, key: String) {
+    let done = Arc::new(AtomicBool::new(false));
+    let search = {
+        let done = Arc::clone(&done);
+        ActionCallback::new_sync(move |app: &mut skim::tui::App| {
+            if done.load(Ordering::Relaxed) {
+                return Ok(Vec::new());
+            }
+            let list = &mut app.item_list;
+            list.jump_to_first();
+            for _ in 0..list.count() {
+                if list.selected().as_ref().and_then(row_key).as_deref() == Some(&key) {
+                    done.store(true, Ordering::Relaxed);
+                    return Ok(vec![Event::RunPreview]);
+                }
+                list.scroll_by(1);
+            }
+            list.jump_to_first();
+            Ok(Vec::new())
+        })
+    };
+    options
+        .keymap
+        .entry(SkimEvent::Result.key_event())
+        .or_default()
+        .push(Action::Custom(search));
+    let give_up = ActionCallback::new_sync(move |_app: &mut skim::tui::App| {
+        done.store(true, Ordering::Relaxed);
+        Ok(Vec::new())
+    });
+    options
+        .keymap
+        .entry(SkimEvent::Change.key_event())
+        .or_default()
+        .push(Action::Custom(give_up));
 }
 
 /// Session id of a picked line; `None` for group headers and leftovers.
@@ -1694,6 +1782,60 @@ mod tests {
         let binds = binds(content, header_first);
         let map = skim::binds::parse_keymaps(binds.iter().map(String::as_str));
         map.get(&skim::binds::parse_key(key).unwrap()).cloned()
+    }
+
+    #[test]
+    fn the_help_keys_close_skim_and_a_question_mark_types_once_a_query_exists() {
+        let help = Event::Action(Action::Accept(Some(HELP.to_string())));
+        assert_eq!(act_of(&help), Act::Help);
+        for content in [false, true] {
+            for key in ["f1", "ctrl-h"] {
+                let want = Some(vec![Action::Accept(Some(HELP.to_string()))]);
+                assert_eq!(bound(content, false, key), want, "{key}");
+            }
+            // The branches are parsed when they run: they must be real actions.
+            let chain = |s: &str| skim::binds::parse_action_chain(s).unwrap();
+            assert_eq!(chain("add-char(?)"), vec![Action::AddChar('?')]);
+            // skim strips every `)` ending the argument, the else branch's too; it
+            // parses `accept(help` as it does `accept(help)`.
+            assert_eq!(chain("accept(help"), chain("accept(help)"));
+            let q = Action::IfQueryNotEmpty("add-char(?)".into(), Some("accept(help".into()));
+            assert_eq!(bound(content, false, "?"), Some(vec![q]));
+            // Backspace keeps deleting.
+            assert_eq!(
+                bound(content, false, "bspace"),
+                Some(vec![Action::BackwardDeleteChar])
+            );
+        }
+    }
+
+    #[test]
+    fn the_hint_line_lists_the_common_keys_in_both_modes() {
+        for l in [crate::i18n::Lang::Zh, crate::i18n::Lang::En] {
+            for content in [false, true] {
+                let keys = l.fuzzy_keys(content);
+                assert!(!keys.contains('\n'), "one line: {keys}");
+                for k in [
+                    "Enter", "Ctrl-V", "Ctrl-T", "Ctrl-O", "Tab", "Ctrl-X", "?/F1", "Esc",
+                ] {
+                    assert!(keys.contains(k), "{k} in {keys}");
+                }
+                let (here, there) = if l == crate::i18n::Lang::Zh {
+                    ("搜内容", "搜标题")
+                } else {
+                    ("text", "titles")
+                };
+                assert!(keys.contains(&format!("Ctrl-T {}", if content { there } else { here })));
+            }
+        }
+        assert_eq!(
+            crate::i18n::Lang::Zh.fuzzy_keys(false),
+            "Enter 恢复  Ctrl-V 新标签  Ctrl-T 搜内容  Ctrl-O 收藏  Tab 多选  Ctrl-X 删除  ?/F1 帮助  Esc 退出"
+        );
+        assert_eq!(
+            crate::i18n::Lang::En.fuzzy_keys(true),
+            "Enter resume  Ctrl-V tab  Ctrl-T titles  Ctrl-O fav  Tab select  Ctrl-X delete  ?/F1 help  Esc quit"
+        );
     }
 
     #[test]

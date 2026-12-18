@@ -4,6 +4,7 @@
 pub mod export;
 pub mod filter;
 pub mod fuzzy;
+pub mod helppage;
 pub mod hints;
 pub mod leftovers;
 pub mod menu;
