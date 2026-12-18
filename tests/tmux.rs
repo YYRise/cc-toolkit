@@ -403,3 +403,159 @@ fn new_tabs_inside_tmux_are_windows_of_cck_s_session() {
         "0\n1"
     );
 }
+
+/// A config dir holding one session per title, all recorded as run in `dir`.
+fn config_titled(dir: &Path, titles: &[&str]) -> tempfile::TempDir {
+    let config = tempfile::tempdir().unwrap();
+    let encoded: String = dir
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let project = config.path().join("projects").join(encoded);
+    fs::create_dir_all(&project).unwrap();
+    let cwd = serde_json::to_string(&dir.to_string_lossy()).unwrap();
+    for (i, title) in titles.iter().enumerate() {
+        fs::write(
+            project.join(format!("0123abcd-0000-4000-8000-0000000000{i:02}.jsonl")),
+            format!(
+                "{{\"type\":\"ai-title\",\"aiTitle\":\"{title}\"}}\n\
+                 {{\"type\":\"user\",\"cwd\":{cwd},\"message\":{{\"role\":\"user\",\"content\":\"hi\"}}}}\n"
+            ),
+        )
+        .unwrap();
+    }
+    config
+}
+
+impl Tmux {
+    fn screen(&self, target: &str) -> String {
+        self.run(&["capture-pane", "-p", "-t", target])
+    }
+
+    fn keys(&self, target: &str, keys: &[&str]) {
+        let mut args = vec!["send-keys", "-t", target];
+        args.extend_from_slice(keys);
+        self.run(&args);
+    }
+
+    /// Waits for `want` to be on the screen of `target`, and returns the screen.
+    fn wait_screen(&self, target: &str, what: &str, want: impl Fn(&str) -> bool) -> String {
+        let start = Instant::now();
+        loop {
+            let s = self.screen(target);
+            if want(&s) {
+                return s;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "timed out waiting for {what}; screen:\n{s}"
+            );
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+}
+
+/// The line the cursor (▶) is on, without the preview pane to its right.
+fn cursor_line(screen: &str) -> String {
+    screen
+        .lines()
+        .find(|l| l.contains('▶'))
+        .unwrap_or("")
+        .chars()
+        .take(40)
+        .collect()
+}
+
+/// The help page opens with F1, ? (only with nothing typed) and Ctrl-H, and q
+/// brings the list back as it was; Backspace still deletes.
+#[test]
+fn help_page_opens_and_returns_to_the_list_as_it_was() {
+    let Some(t) = Tmux::start() else { return };
+    let (_p, project) = canonical_tempdir();
+    let config = config_titled(&project, &["alpha one", "beta two", "gamma three"]);
+    let data = tempfile::tempdir().unwrap();
+    let cck = t.cck(config.path(), &project, data.path());
+    let envs: String = cck
+        .get_envs()
+        .filter_map(|(k, v)| Some(format!("{}='{}' ", k.to_str()?, v?.to_str()?)))
+        .collect();
+    let shell = format!(
+        "cd '{}' && env -i TERM=xterm-256color {envs} '{}' s",
+        project.display(),
+        env!("CARGO_BIN_EXE_cck")
+    );
+    t.run(&[
+        "new-session",
+        "-d",
+        "-s",
+        "ui",
+        "-x",
+        "110",
+        "-y",
+        "30",
+        &shell,
+    ]);
+    let list = |s: &str| s.contains("Enter resume") && s.contains("alpha one");
+    t.wait_screen("ui", "the list", list);
+    let on_help = |s: &str| s.contains("scroll") && s.contains("Search and filter");
+    let on_list = |s: &str| list(s) && !on_help(s);
+    // The list, whatever the query matches.
+    let on_finder = |s: &str| s.contains("Enter resume") && !on_help(s);
+
+    // Move the cursor off the first row and type a query that keeps all three.
+    t.keys("ui", &["Down"]);
+    let before = t.wait_screen("ui", "cursor moved", |s| !cursor_line(s).is_empty());
+    let cursor = cursor_line(&before);
+
+    // F1, q: the same list and cursor.
+    t.keys("ui", &["F1"]);
+    t.wait_screen("ui", "help page (F1)", on_help);
+    t.keys("ui", &["q"]);
+    // The cursor is put back a moment after the list is drawn.
+    t.wait_screen("ui", "cursor back on its row", |s| {
+        on_list(s) && cursor_line(s) == cursor
+    });
+
+    // ? with an empty search box opens it; Esc leaves.
+    t.keys("ui", &["?"]);
+    t.wait_screen("ui", "help page (?)", on_help);
+    t.keys("ui", &["Escape"]);
+    t.wait_screen("ui", "list after ?", on_list);
+
+    // With text typed, ? is a character of the query.
+    t.keys("ui", &["a", "?"]);
+    let typed = t.wait_screen("ui", "query a?", |s| s.contains("a?"));
+    assert!(!on_help(&typed), "{typed}");
+    // The query survives a visit to the help page.
+    t.keys("ui", &["F1"]);
+    t.wait_screen("ui", "help page (F1, query)", on_help);
+    t.keys("ui", &["q"]);
+    t.wait_screen("ui", "list with query", |s| {
+        on_finder(s) && s.contains("a?")
+    });
+
+    // Backspace deletes a character; Ctrl-H opens the help page.
+    t.keys("ui", &["BSpace"]);
+    let deleted = t.wait_screen("ui", "query a", |s| {
+        on_finder(s) && s.contains("❯ a") && !s.contains("a?")
+    });
+    assert!(!on_help(&deleted));
+    t.keys("ui", &["C-h"]);
+    t.wait_screen("ui", "help page (Ctrl-H)", on_help);
+    t.keys("ui", &["q"]);
+    t.wait_screen("ui", "list after Ctrl-H", |s| {
+        on_finder(s) && s.contains("❯ a")
+    });
+
+    // The mode (titles / message text) stays too: Ctrl-T shows as "titles" in the
+    // message text mode.
+    t.keys("ui", &["C-u", "C-t"]);
+    t.wait_screen("ui", "message text mode", |s| s.contains("Ctrl-T titles"));
+    t.keys("ui", &["F1"]);
+    t.wait_screen("ui", "help page (text mode)", on_help);
+    t.keys("ui", &["q"]);
+    t.wait_screen("ui", "text mode after help", |s| {
+        on_finder(s) && s.contains("Ctrl-T titles")
+    });
+}

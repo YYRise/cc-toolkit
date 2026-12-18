@@ -333,22 +333,30 @@ impl Lang {
     pub fn content_prompt(self) -> &'static str {
         self.pick("搜内容", "content")
     }
-    /// Key help, two lines: keys acting on the highlighted session, then the rest.
-    /// `content` is true in full-text mode, where Ctrl-T goes back to titles.
+    /// Key help, one line of the keys in common use. `content` is true in full-text
+    /// mode, where Ctrl-T goes back to titles. The rest is on the help page.
     pub fn fuzzy_keys(self, content: bool) -> &'static str {
         match (self, content) {
             (Lang::Zh, false) => {
-                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜内容  Ctrl-O 收藏  Ctrl-E 导出\nTab 多选  Ctrl-L/Shift-↑↓ 区间  Ctrl-A 全选  Ctrl-X/Enter 删除  Ctrl-S 排序"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-T 搜内容  Ctrl-O 收藏  Tab 多选  Ctrl-X 删除  ?/F1 帮助  Esc 退出"
             }
             (Lang::Zh, true) => {
-                "Enter 恢复  Ctrl-V 新标签  Ctrl-F 分叉  Ctrl-Y 复制  Ctrl-T 搜标题  Ctrl-O 收藏  Ctrl-E 导出\nTab 多选  Ctrl-L/Shift-↑↓ 区间  Ctrl-A 全选  Ctrl-X/Enter 删除  Esc 退出"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-T 搜标题  Ctrl-O 收藏  Tab 多选  Ctrl-X 删除  ?/F1 帮助  Esc 退出"
             }
             (Lang::En, false) => {
-                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T text  Ctrl-O fav  Ctrl-E export\nTab select  Ctrl-L/Shift-↑↓ range  Ctrl-A all  Ctrl-X/Enter delete  Ctrl-S sort"
+                "Enter resume  Ctrl-V tab  Ctrl-T text  Ctrl-O fav  Tab select  Ctrl-X delete  ?/F1 help  Esc quit"
             }
             (Lang::En, true) => {
-                "Enter resume  Ctrl-V tab  Ctrl-F fork  Ctrl-Y copy  Ctrl-T titles  Ctrl-O fav  Ctrl-E export\nTab select  Ctrl-L/Shift-↑↓ range  Ctrl-A all  Ctrl-X/Enter delete  Esc quit"
+                "Enter resume  Ctrl-V tab  Ctrl-T titles  Ctrl-O fav  Tab select  Ctrl-X delete  ?/F1 help  Esc quit"
             }
+        }
+    }
+    /// The full-screen help page of the finder. `## ` starts a group; a line of keys
+    /// is `  Key  text`, the text running on under itself when wrapped.
+    pub fn help_page(self) -> &'static str {
+        match self {
+            Lang::Zh => HELP_PAGE_ZH,
+            Lang::En => HELP_PAGE_EN,
         }
     }
     pub fn indexing(self) -> &'static str {
@@ -1161,8 +1169,8 @@ Keys of each screen: cck s --help, cck t --help",
           （Option 键设为 Esc+ 时也可用 Alt-Enter）
   Ctrl-F  分叉恢复：新的会话 ID，原会话不变
   Ctrl-Y  复制恢复命令
-  Ctrl-T  切换搜标题 / 搜对话内容
-  Ctrl-S  切换按时间 / 按大小排序（大小 = 删除后能释放的空间）
+  Ctrl-T  切换搜标题 / 搜对话内容。搜内容时每个词都是精确匹配，不能用下面的标签
+  Ctrl-S  切换按时间 / 按大小排序（大小 = 删除后能释放的空间），只在搜标题时可用
           按大小排序时也列出残留（对话记录已不存在、只剩其他数据的会话）
   Ctrl-O  收藏 / 取消收藏；收藏的会话排在最上面。Claude Code 仍会按
           cleanupPeriodDays（默认 30 天）自动清理不活跃的会话，收藏也不例外；
@@ -1182,7 +1190,9 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-X  删除选中的会话，先列出清单并询问 [y/N]；运行中的会话不会被删；
           残留（对话记录已不存在的会话）只在选中时删除，不会顺带清理
           一次删 10 项及以上，或其中有收藏时，要输入数量确认，只按 y 不会删除
-  Esc     退出
+  ? F1 Ctrl-H  帮助页：全部按键和搜索说明。搜索框为空时按 ? 打开，有字时 ?
+          照常输入；F1、Ctrl-H 任何时候都可以。q 或 Esc 回到列表，搜索状态不变
+  Esc     退出，Ctrl-D、Ctrl-G 也可以
 
 搜标题时，每行还带有看不见的标签，可以和别的词一起输入；词前加 ' 表示精确匹配:
   is:fav  收藏的会话      is:run  运行中的会话      is:due  离清理不到 7 天的会话
@@ -1198,8 +1208,11 @@ Keys of each screen: cck s --help, cck t --help",
           (also Alt-Enter when the Option key sends Esc+)
   Ctrl-F  fork: resume under a new session ID, the original stays unchanged
   Ctrl-Y  copy the resume command
-  Ctrl-T  switch between searching titles and message text
-  Ctrl-S  switch between sorting by time and by size (size = what deleting frees)
+  Ctrl-T  switch between searching titles and message text; in message text every
+          word is an exact match, and the tags below do not work
+  Ctrl-S  switch between sorting by time and by size (size = what deleting frees),
+          only when searching titles
+
           (the list by size also shows leftovers: sessions with no transcript left)
   Ctrl-O  mark / unmark as favorite; favorites are listed first. Claude Code still
           deletes idle sessions after cleanupPeriodDays (default 30), favorites too;
@@ -1222,7 +1235,10 @@ Keys of each screen: cck s --help, cck t --help",
           running sessions are never deleted; leftovers (sessions whose
           transcript is gone) are deleted only when selected
           deleting 10 or more at once, or any favorite, asks for the count, not y
-  Esc     quit
+  ? F1 Ctrl-H  the help page: every key and the search syntax. ? opens it when the
+          search box is empty and is typed as usual otherwise; F1 and Ctrl-H work
+          any time. q or Esc go back to the list, the search as it was
+  Esc     quit; Ctrl-D and Ctrl-G quit too
 
 When searching titles, every row also carries hidden tags you can type along with
 other words; a word starting with ' must match exactly:
@@ -1455,6 +1471,120 @@ fn by_count(n: usize, one: &'static str, many: &'static str) -> &'static str {
 fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
+
+/// See [`Lang::help_page`].
+const HELP_PAGE_ZH: &str = "\
+## 打开
+  Enter   恢复光标所在的会话（在会话原来的目录里）。会话正在运行时，切换到它所在的 tmux 窗格或 iTerm / Terminal 标签；后台会话则接入（claude attach）
+  Ctrl-V  在新的 iTerm 标签中打开（在 tmux 里是新窗口），列表保留。Option 键设为 Esc+ 时也可用 Alt-Enter
+  Ctrl-F  分叉恢复：新的会话 ID，原会话不变
+  Ctrl-Y  复制恢复命令
+
+## 搜索与过滤
+  搜标题（默认）是模糊匹配，空格分隔多个词，都要匹配；词的前后可以加符号：
+    'word   精确匹配（含这段文字）
+    ^word   以它开头
+    word$   以它结尾
+    !word   不含它
+    a | b   满足其中之一
+  Ctrl-T  切换搜标题 / 搜对话内容。搜内容时每个词都是精确匹配，不能用下面的标签
+  搜标题时，每行还带有看不见的标签，可以和别的词一起输入；词前加 ' 表示精确匹配：
+    is:fav  收藏的会话
+    is:run  运行中的会话
+    is:due  离清理不到 7 天的会话
+    p:名称  项目目录名
+    b:分支  git 分支（记录里有时才有）
+    例：'is:fav    !is:run    'is:due | 'is:fav    'p:shop    'b:main
+  启动时也可以用 --fav、--project、--since 等参数先过滤（见 cck s --help）
+
+## 排序
+  Ctrl-S  切换按时间 / 按大小排序（大小 = 删除后能释放的空间）。只在搜标题时可用
+          按大小排序时也列出残留（对话记录已不存在、只剩其他数据的会话）
+
+## 收藏与清理提醒
+  Ctrl-O  收藏 / 取消收藏；收藏的会话排在最上面
+  Claude Code 仍会按 cleanupPeriodDays（默认 30 天）自动清理不活跃的会话，收藏也不例外。离清理不到 7 天的会话，标题后标 ⌛ 和剩余天数
+
+## 选择
+  Tab     多选
+  Ctrl-L  区间选择：在起点按一次（行首出现 ◆），移到终点再按一次，选中两者之间的所有行；改搜索词后起点作废
+  Shift-↑ / Shift-↓  从第一次按下的行起扩选到光标，反方向按会收回，越过起点就往另一边选；之前选中的行不受影响
+  Ctrl-A  全选列表里显示的行；已经全选时取消全选，部分选中时反选。先过滤再全选：加 -a 时搜标题输入 'shop-api，会留下标题或项目路径里含 shop-api 的所有会话
+
+## 删除
+  Ctrl-X  删除选中的会话（没选就是光标所在的）。有选中的行时，按 Enter 也是删除
+  删除前先列出清单并询问 [y/N]，确认之前先看清清单。运行中的会话不会被删；残留只在选中时删除，不会顺带清理。一次删 10 项及以上，或其中有收藏时，要输入数量确认，只按 y 不会删除
+
+## 导出
+  Ctrl-E  把选中的会话（没选就是光标所在的）导出成 Markdown，放进当前目录的 cck-export/：只有你和 Claude 写的文字，不含工具调用和输出
+
+## 预览栏
+  Alt-↑ / Alt-↓  滚动右侧的预览栏
+
+## 帮助
+  ? / F1 / Ctrl-H  打开本页。搜索框为空时按 ? 打开，有字时 ? 照常输入；F1 和 Ctrl-H 任何时候都可以
+  q / Esc  回到列表，搜索词、光标所在的会话和搜标题 / 搜内容模式都保持不变（选中的行不保留）
+
+## 退出
+  Esc / Ctrl-D / Ctrl-G  退出
+";
+
+/// See [`Lang::help_page`].
+const HELP_PAGE_EN: &str = "\
+## Open
+  Enter   resume the highlighted session (in its own directory). If it is running, switch to its tmux pane or iTerm / Terminal tab; a background session is attached to (claude attach)
+  Ctrl-V  open it in a new iTerm tab (a new window inside tmux) and keep the list; also Alt-Enter when the Option key sends Esc+
+  Ctrl-F  fork: resume under a new session ID, the original stays unchanged
+  Ctrl-Y  copy the resume command
+
+## Search and filter
+  Searching titles (the default) is fuzzy: words are separated by spaces and all must match; a word can carry a sign:
+    'word   exact match (contains this text)
+    ^word   starts with it
+    word$   ends with it
+    !word   does not contain it
+    a | b   either one
+  Ctrl-T  switch between searching titles and message text. In message text every word is an exact match, and the tags below do not work
+  When searching titles, every row also carries hidden tags you can type along with other words; a word starting with ' must match exactly:
+    is:fav  favorite sessions
+    is:run  running sessions
+    is:due  sessions the cleanup may delete within 7 days
+    p:name  project directory
+    b:name  git branch (when the transcript has one)
+    e.g. 'is:fav    !is:run    'is:due | 'is:fav    'p:shop    'b:main
+  Flags such as --fav, --project and --since filter before the finder opens (see cck s --help)
+
+## Sort
+  Ctrl-S  switch between sorting by time and by size (size = what deleting frees). Only when searching titles
+          the list by size also shows leftovers: sessions with no transcript left
+
+## Favorites and cleanup
+  Ctrl-O  mark / unmark as favorite; favorites are listed first
+  Claude Code still deletes idle sessions after cleanupPeriodDays (default 30), favorites too. Sessions it may delete within 7 days show ⌛ and the days left
+
+## Select
+  Tab     select several
+  Ctrl-L  select a range: press it on the first row (marked ◆), move to the last and press it again; typing forgets the first row
+  Shift-↑ / Shift-↓  select from the row first pressed on to the cursor: going back takes rows off, going past that row selects on its other side; rows selected before stay
+  Ctrl-A  select every row shown; when all are selected, unselect them; a partial selection is inverted. Filter first: with -a, 'shop-api in the title list keeps each session whose title or project path contains shop-api
+
+## Delete
+  Ctrl-X  delete the selected sessions (the highlighted one if none is). With rows selected, Enter deletes them too
+  The sessions are listed and you are asked [y/N] first: read the list before you confirm. Running sessions are never deleted; leftovers are deleted only when selected. Deleting 10 or more at once, or any favorite, asks you to type the count, not y
+
+## Export
+  Ctrl-E  export the selected sessions (the highlighted one if none is) to Markdown in cck-export/ under the current directory: the text you and Claude wrote, not tool calls or output
+
+## Preview pane
+  Alt-↑ / Alt-↓  scroll the preview pane on the right
+
+## Help
+  ? / F1 / Ctrl-H  open this page. ? opens it when the search box is empty and is typed as usual otherwise; F1 and Ctrl-H work any time
+  q / Esc  back to the list; the search, the highlighted session and the title / message mode stay as they were (selected rows do not)
+
+## Quit
+  Esc / Ctrl-D / Ctrl-G  quit
+";
 
 #[cfg(test)]
 mod tests {
