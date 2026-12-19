@@ -6,6 +6,7 @@ pub mod iterm;
 pub mod jobs;
 pub mod parse;
 pub mod procs;
+pub mod rename;
 pub mod resume;
 pub mod running;
 pub mod session;

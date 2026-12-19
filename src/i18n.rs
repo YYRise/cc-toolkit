@@ -338,16 +338,16 @@ impl Lang {
     pub fn fuzzy_keys(self, content: bool) -> &'static str {
         match (self, content) {
             (Lang::Zh, false) => {
-                "Enter 恢复  Ctrl-V 新标签  Ctrl-T 搜内容  Ctrl-O 收藏  Tab 多选  Ctrl-X 删除  ?/F1 帮助  Esc 退出"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-T 搜内容  Ctrl-O 收藏  Ctrl-R 改名  Tab 多选  Ctrl-X 删除  ?/F1 帮助  Esc 退出"
             }
             (Lang::Zh, true) => {
-                "Enter 恢复  Ctrl-V 新标签  Ctrl-T 搜标题  Ctrl-O 收藏  Tab 多选  Ctrl-X 删除  ?/F1 帮助  Esc 退出"
+                "Enter 恢复  Ctrl-V 新标签  Ctrl-T 搜标题  Ctrl-O 收藏  Ctrl-R 改名  Tab 多选  Ctrl-X 删除  ?/F1 帮助  Esc 退出"
             }
             (Lang::En, false) => {
-                "Enter resume  Ctrl-V tab  Ctrl-T text  Ctrl-O fav  Tab select  Ctrl-X delete  ?/F1 help  Esc quit"
+                "Enter resume  Ctrl-V tab  Ctrl-T text  Ctrl-O fav  Ctrl-R rename  Tab select  Ctrl-X delete  ?/F1 help  Esc quit"
             }
             (Lang::En, true) => {
-                "Enter resume  Ctrl-V tab  Ctrl-T titles  Ctrl-O fav  Tab select  Ctrl-X delete  ?/F1 help  Esc quit"
+                "Enter resume  Ctrl-V tab  Ctrl-T titles  Ctrl-O fav  Ctrl-R rename  Tab select  Ctrl-X delete  ?/F1 help  Esc quit"
             }
         }
     }
@@ -572,6 +572,45 @@ impl Lang {
             Lang::Zh => format!("{n} 个会话的 ID 以 {id} 开头，请多给几位"),
             Lang::En => format!("{n} sessions have IDs starting with {id}; give more of it"),
         }
+    }
+    pub fn rename_prompt(self) -> &'static str {
+        self.pick("新名字> ", "New name> ")
+    }
+    pub fn rename_hint(self) -> &'static str {
+        self.pick(
+            "改名：回车保存  Esc 取消",
+            "Rename: Enter saves  Esc cancels",
+        )
+    }
+    pub fn rename_running(self) -> &'static str {
+        self.pick(
+            "会话正在运行，请在该会话里用 /rename 改名（Claude Code 会把内存里的旧标题再写回去，盖掉这里的改动）",
+            "The session is running: use /rename inside it (Claude Code writes its own title again and would overwrite this one)",
+        )
+    }
+    pub fn rename_empty(self) -> &'static str {
+        self.pick("名称为空，未改名", "The name is empty; nothing renamed")
+    }
+    pub fn rename_bad_id(self, id: &str) -> String {
+        match self {
+            Lang::Zh => format!("不是有效的会话 ID：{id}"),
+            Lang::En => format!("Not a valid session ID: {id}"),
+        }
+    }
+    pub fn renamed(self, id: &str, title: &str) -> String {
+        match self {
+            Lang::Zh => format!("已改名：{id} → {title}"),
+            Lang::En => format!("Renamed {id} to: {title}"),
+        }
+    }
+    pub fn help_rename(self) -> &'static str {
+        self.pick(
+            "给会话改名：--rename <ID> <新名称>（ID 可只给开头几位）；和 /rename 一样，\n\
+             在对话记录末尾追加一行，已有内容不动。正在运行的会话不能改，请在其中用 /rename",
+            "Rename a session: --rename <ID> <NAME> (an ID prefix is enough). Like /rename,\n\
+             it appends one line to the transcript and leaves the rest alone. A running\n\
+             session is refused: use /rename inside it",
+        )
     }
     pub fn search_empty(self) -> &'static str {
         self.pick("搜索内容为空", "Nothing to search for")
@@ -1175,6 +1214,9 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-O  收藏 / 取消收藏；收藏的会话排在最上面。Claude Code 仍会按
           cleanupPeriodDays（默认 30 天）自动清理不活跃的会话，收藏也不例外；
           离清理不到 7 天的会话，标题后标 ⌛ 和剩余天数
+  Ctrl-R  给光标所在的会话改名：搜索框变成改名框，里面是当前标题，回车保存，Esc 或留空取消。
+          和 /rename 一样在对话记录末尾追加一行；正在运行的会话不能改，
+          请在其中用 /rename。命令行：cck s --rename <ID> <新名称>
   Ctrl-E  把选中的会话（没选就是光标所在的）导出成 Markdown，放进当前目录的
           cck-export/：只有你和 Claude 写的文字，不含工具调用和输出
   Tab     多选
@@ -1217,6 +1259,10 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-O  mark / unmark as favorite; favorites are listed first. Claude Code still
           deletes idle sessions after cleanupPeriodDays (default 30), favorites too;
           sessions it may delete within 7 days show ⌛ and the days left
+  Ctrl-R  rename the highlighted session: the search box becomes a name box
+          holding its title; Enter saves, Esc or an empty name cancels. Like /rename it appends one line to the
+          transcript; a running session is refused, use /rename inside it.
+          From the shell: cck s --rename <ID> <NAME>
   Ctrl-E  export the selected sessions (the highlighted one if none is) to Markdown
           in cck-export/ under the current directory: the text you and Claude
           wrote, not tool calls or output
@@ -1505,6 +1551,10 @@ const HELP_PAGE_ZH: &str = "\
   Ctrl-O  收藏 / 取消收藏；收藏的会话排在最上面
   Claude Code 仍会按 cleanupPeriodDays（默认 30 天）自动清理不活跃的会话，收藏也不例外。离清理不到 7 天的会话，标题后标 ⌛ 和剩余天数
 
+## 改名
+  Ctrl-R  给光标所在的会话改名：搜索框变成改名框，里面是当前标题，回车保存，Esc 或留空取消；列表不动，回到原来的搜索词和光标位置
+  和 /rename 一样，在对话记录末尾追加一行，已有内容不动。正在运行的会话不能改，请在其中用 /rename。命令行：cck s --rename <ID> <新名称>
+
 ## 选择
   Tab     多选
   Ctrl-L  区间选择：在起点按一次（行首出现 ◆），移到终点再按一次，选中两者之间的所有行；改搜索词后起点作废
@@ -1561,6 +1611,10 @@ const HELP_PAGE_EN: &str = "\
 ## Favorites and cleanup
   Ctrl-O  mark / unmark as favorite; favorites are listed first
   Claude Code still deletes idle sessions after cleanupPeriodDays (default 30), favorites too. Sessions it may delete within 7 days show ⌛ and the days left
+
+## Rename
+  Ctrl-R  rename the highlighted session: the search box becomes a name box holding its title, Enter saves, Esc or an empty name cancels; the list stays put and the same query and cursor come back
+  Like /rename, it appends one line to the transcript and leaves the rest alone. A running session is refused: use /rename inside it. From the shell: cck s --rename <ID> <NAME>
 
 ## Select
   Tab     select several
