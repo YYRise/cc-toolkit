@@ -96,11 +96,13 @@ struct SessionsArgs {
     open: Option<String>,
     #[arg(long, requires = "open")]
     new_tab: bool,
+    #[arg(long, value_names = ["ID", "NAME"], num_args = 2.., conflicts_with_all = ["menu", "list", "all_projects", "open", "export", "search", "json", "project", "since", "before", "fav", "running", "due", "branch"])]
+    rename: Vec<String>,
     #[arg(long, value_name = "TEXT", conflicts_with_all = ["menu", "list"])]
     search: Option<String>,
     #[arg(long, conflicts_with = "menu")]
     json: bool,
-    #[arg(long, value_name = "ID", num_args = 1.., conflicts_with_all = ["menu", "list", "open", "search", "json", "project", "since", "before", "fav", "running", "due", "branch"])]
+    #[arg(long, value_name = "ID", num_args = 1.., conflicts_with_all = ["menu", "list", "open", "rename", "search", "json", "project", "since", "before", "fav", "running", "due", "branch"])]
     export: Vec<String>,
     #[arg(long, value_name = "DIR", requires = "export")]
     to: Option<PathBuf>,
@@ -253,6 +255,7 @@ fn localize(root: clap::Command, l: Lang, visible_aliases: bool) -> clap::Comman
                     .mut_arg("list", |a| a.help(l.help_list()))
                     .mut_arg("open", |a| a.help(l.help_open()))
                     .mut_arg("new_tab", |a| a.help(l.help_new_tab()))
+                    .mut_arg("rename", |a| a.help(l.help_rename()))
                     .mut_arg("search", |a| a.help(l.help_search()))
                     .mut_arg("json", |a| a.help(l.help_json()))
                     .mut_arg("export", |a| a.help(l.help_export()))
@@ -312,6 +315,10 @@ fn sessions(args: SessionsArgs) -> Result<()> {
     if let Some(id) = &args.open {
         let model = ui::Model::load(config, cwd.clone(), true)?;
         return ui::open::run(&model, id, &cwd, args.new_tab);
+    }
+    if let [id, name @ ..] = args.rename.as_slice() {
+        let model = ui::Model::load(config, cwd, true)?;
+        return ui::open::rename(&model, id, &name.join(" "));
     }
     if !args.export.is_empty() {
         let model = ui::Model::load(config, cwd, true)?;

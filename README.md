@@ -13,7 +13,7 @@ English | [简体中文](README.zh-CN.md)
 
 ## Features
 
-- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session. Enter resumes the session in its own directory, or switches to its tmux pane or iTerm / Terminal tab if it is running; Ctrl-V opens it in a new iTerm tab (a new window inside tmux); Ctrl-X deletes (Tab to select several); Ctrl-S sorts by size to find what takes the most space; Ctrl-O marks favorites, which are listed first; Ctrl-E exports sessions to Markdown.
+- **Fuzzy finder** — type to search titles, IDs and project names; a preview pane shows the first messages of the highlighted session. Enter resumes the session in its own directory, or switches to its tmux pane or iTerm / Terminal tab if it is running; Ctrl-V opens it in a new iTerm tab (a new window inside tmux); Ctrl-X deletes (Tab to select several); Ctrl-S sorts by size to find what takes the most space; Ctrl-O marks favorites, which are listed first; Ctrl-R renames the highlighted session; Ctrl-E exports sessions to Markdown.
 - **Full-text search** — Ctrl-T switches to searching what you and Claude wrote in every session, with the matching part of each message shown.
 - **Numbered menu** (`--menu`) — pick by number or range (`3 5 10-12`), `/word` to filter. Works in any terminal.
 - **All projects at once** (`--all-projects`) — grouped by project, most recently active first, labelled with each project's real directory.
@@ -77,6 +77,7 @@ cck s -a                # every project, grouped by project
 cck s -m                # numbered menu instead of the fuzzy finder
 cck s -l                # print the list and exit (default when output is not a terminal)
 cck s --open <ID>       # go to a session without the finder (see "From Claude Code" below)
+cck s --rename <ID> <NAME>  # rename a session, as /rename does (see "Rename" below)
 cck s --search "kms key" -a  # search message text and print the matches
 cck s -l --json         # JSON output (also with --search)
 cck s --since 3d --fav  # only sessions matching every filter (see "Filters" below)
@@ -85,7 +86,7 @@ cck --lang en s         # English UI for this run (zh or en)
 cck -v                  # version
 ```
 
-The bar at the top of the finder shows the keys in common use on one line: `Enter resume  Ctrl-V tab  Ctrl-T text  Ctrl-O fav  Tab select  Ctrl-X delete  ?/F1 help  Esc quit` (in message-text mode, Ctrl-T reads `titles`). The rest, with the search syntax, is on the help page: press `?` when the search box is empty (with text in it, `?` is a character of the query), or F1 or Ctrl-H at any time. The page fills the screen and scrolls with ↑ ↓, j/k, PgUp/PgDn, Space, g/G and Home/End; q or Esc returns to the list, with the search, the highlighted session and the title / message-text mode as they were (selected rows are not kept). Ctrl-H no longer deletes a character: Backspace does, as before (a terminal that sends Ctrl-H for Backspace would open the help page).
+The bar at the top of the finder shows the keys in common use on one line: `Enter resume  Ctrl-V tab  Ctrl-T text  Ctrl-O fav  Ctrl-R rename  Tab select  Ctrl-X delete  ?/F1 help  Esc quit` (in message-text mode, Ctrl-T reads `titles`). The rest, with the search syntax, is on the help page: press `?` when the search box is empty (with text in it, `?` is a character of the query), or F1 or Ctrl-H at any time. The page fills the screen and scrolls with ↑ ↓, j/k, PgUp/PgDn, Space, g/G and Home/End; q or Esc returns to the list, with the search, the highlighted session and the title / message-text mode as they were (selected rows are not kept). Ctrl-H no longer deletes a character: Backspace does, as before (a terminal that sends Ctrl-H for Backspace would open the help page).
 
 Fuzzy finder keys:
 
@@ -100,6 +101,7 @@ Fuzzy finder keys:
 | Ctrl-T | switch between searching titles and searching message text; in message text every word is an exact match, and the hidden tags (`is:fav`, `p:`, ...) do not work |
 | Ctrl-S | switch between sorting by time and by size (only when searching titles); by size, sessions of all projects form one list, largest first, with leftovers (sessions with no transcript left; see *What gets deleted* below) among them |
 | Ctrl-O | mark / unmark the selected sessions as favorites (the highlighted one if none is selected) |
+| Ctrl-R | rename the highlighted session: the search line turns into a name line holding its title, Enter saves, Esc or an empty name cancels; see *Rename* below |
 | Ctrl-E | export the selected sessions (the highlighted one if none is selected) to Markdown in `cck-export/` under the current directory; see *Export* below |
 | Tab | select / unselect (multi-select) |
 | Ctrl-L | select a range: press it on the first row (it gets a ◆), move to the last and press it again; every row in between is selected. Rows already selected stay selected and project headers are skipped. Typing a search forgets the first row |
@@ -131,7 +133,7 @@ Before Claude Code 2.1.275 it takes two steps: `/plugin marketplace add YYRise/c
 
 The plugin has two parts:
 
-- **A skill**: Claude finds sessions by content with `cck s --search "<words>" -a --json` and by title or time with `cck s -l -a --json`; when several fit it asks you to pick one in a choice dialog (a table first if there are more than 4), then goes in with `cck s --open <ID>`. It never deletes sessions or edits files under `~/.claude`.
+- **A skill**: Claude finds sessions by content with `cck s --search "<words>" -a --json` and by title or time with `cck s -l -a --json`; when several fit it asks you to pick one in a choice dialog (a table first if there are more than 4), then goes in with `cck s --open <ID>`. It never deletes sessions or edits files under `~/.claude` on its own; `--rename` writes to a transcript, so Claude Code asks before running it, and the skill only does so when you ask for a rename.
 - **A session-start reminder**: checked once per new session. If Claude Code's `cleanupPeriodDays` cleanup will delete a favorite within 7 days, or background commands are still running after their session exited, one line says so; otherwise nothing is shown.
 
 `cck s --open <ID>` (an ID prefix is enough) goes in according to the session's state:
@@ -155,7 +157,7 @@ The skill declares `allowed-tools` for three read-only forms, `cck s --json --se
 
 ### Filters
 
-Flags of `cck s` narrow the sessions before the finder opens, and apply to `-m`, `-l`, `--json` and `--search` too (a search then reads only the sessions that pass). All flags given must match. The finder header shows them; Ctrl-T full-text search uses the same set. They cannot be combined with `--open` or `--export`.
+Flags of `cck s` narrow the sessions before the finder opens, and apply to `-m`, `-l`, `--json` and `--search` too (a search then reads only the sessions that pass). All flags given must match. The finder header shows them; Ctrl-T full-text search uses the same set. They cannot be combined with `--open`, `--rename` or `--export`.
 
 | Flag | Keeps |
 |---|---|
@@ -182,6 +184,8 @@ Inside the finder (searching titles), every row also carries hidden tags. Type t
 | `b:<branch>` | git branch, when the transcript has one |
 
 Examples: `'is:fav`, `!is:run`, `'is:due | 'is:fav`, `'p:shop 'b:main redis`. The tags are the same English words in every UI language, and they do not apply in full-text mode.
+
+**Rename** (Ctrl-R, or `cck s --rename <ID> <NAME>`; an ID prefix is enough) gives a session a new title the way Claude Code's `/rename` does: it appends one `custom-title` line to the end of the session's transcript and leaves everything already in it alone (a transcript whose last line is cut short gets a line break first). The name is put on one line (runs of whitespace become one space), trimmed, and cut to 200 characters; an empty name cancels. In the finder the search line turns into a name line (prompt `New name>`) that starts with the current title, and the list stays exactly as it is while you type; Enter saves, Esc cancels, and the finder is back on the same session with the same search. No other key works meanwhile. A **running session is refused**: Claude Code keeps its title in memory and writes it again from time to time, which would put the old one back, so use `/rename` inside that session. Writing to the transcript also updates its modified time, so the session moves to the top of the list and its cleanup countdown starts over.
 
 **Export** (Ctrl-E, or `cck s --export <ID>...`; an ID prefix is enough) writes one Markdown file per session: a head with the title, ID, project, times and the resume command, then what you typed and what Claude replied, in order. Tool calls, tool output and thinking are left out, and so are the wrappers Claude Code adds to your messages (system reminders, slash command echoes); Claude's replies are kept as written. A summary Claude Code wrote when it compacted the conversation is kept, folded. Files are named `<start date>-<title>-<ID start>.md`; exporting the same session again replaces its file. They are readable by you only (mode 600). When cck makes `cck-export/`, it puts a `.gitignore` in it, since conversations may hold secrets and the folder may sit inside a repository; delete it to commit them. cck never changes Claude Code's files to export.
 

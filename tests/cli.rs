@@ -754,3 +754,57 @@ fn init_function_goes_to_the_directory_cck_writes() {
         );
     }
 }
+
+/// `cck sessions` with `args`, in `cwd` over `config`, in English.
+fn cck_plain(config: &Path, cwd: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_cck"))
+        .arg("sessions")
+        .args(args)
+        .current_dir(cwd)
+        .env("CLAUDE_CONFIG_DIR", config)
+        .env("XDG_DATA_HOME", config.join("xdg-data"))
+        .env("PWD", cwd)
+        .env("CCK_LANG", "en")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn rename_appends_a_title_line_and_the_list_shows_it() {
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd = cwd.path().canonicalize().unwrap();
+    let config = fixture(&cwd, 2);
+    let id = format!("{:08x}-0000-4000-8000-{:012x}", 1, 1);
+    let file = config
+        .path()
+        .join("projects")
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join(format!("{id}.jsonl"));
+
+    // An ID prefix is enough; the words are joined and whitespace collapsed.
+    let out = cck_plain(
+        config.path(),
+        &cwd,
+        &["--rename", &id[..8], "new", "name\there"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("new name here"));
+    let listed = cck(config.path(), &cwd)
+        .env("CCK_LANG", "en")
+        .output()
+        .unwrap();
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    assert!(listed.contains("new name here"), "{listed}");
+    assert!(listed.contains("title 0"), "{listed}");
+
+    // A name of blanks is refused and the file stays as it is.
+    let before = fs::read(&file).unwrap();
+    let out = cck_plain(config.path(), &cwd, &["--rename", &id, " "]);
+    assert!(!out.status.success());
+    assert_eq!(fs::read(&file).unwrap(), before);
+}
