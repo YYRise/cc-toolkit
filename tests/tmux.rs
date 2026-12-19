@@ -466,6 +466,13 @@ impl Tmux {
     }
 }
 
+/// Whether the cursor (▶) is on the "beta two" row, the second of the fixture.
+fn on_beta(screen: &str) -> bool {
+    screen
+        .lines()
+        .any(|l| l.contains('▶') && l.split('│').next().unwrap_or("").contains("beta two"))
+}
+
 /// The line the cursor (▶) is on, without the preview pane to its right.
 fn cursor_line(screen: &str) -> String {
     screen
@@ -515,7 +522,7 @@ fn help_page_opens_and_returns_to_the_list_as_it_was() {
 
     // Move the cursor off the first row and type a query that keeps all three.
     t.keys("ui", &["Down"]);
-    let before = t.wait_screen("ui", "cursor moved", |s| !cursor_line(s).is_empty());
+    let before = t.wait_screen("ui", "cursor moved", on_beta);
     let cursor = cursor_line(&before);
 
     // F1, q: the same list and cursor.
@@ -634,7 +641,7 @@ fn ctrl_r_renames_the_highlighted_session() {
     // rows: the search comes back after the rename.
     let before_files = files();
     t.keys("ui", &["Down"]);
-    let moved = t.wait_screen("ui", "cursor moved", |s| !cursor_line(s).is_empty());
+    let moved = t.wait_screen("ui", "cursor moved", on_beta);
     let cursor = cursor_line(&moved);
     let rows = list_rows(&moved);
     assert_eq!(rows.len(), 3, "{moved}");
