@@ -416,14 +416,24 @@ fn config_titled(dir: &Path, titles: &[&str]) -> tempfile::TempDir {
     fs::create_dir_all(&project).unwrap();
     let cwd = serde_json::to_string(&dir.to_string_lossy()).unwrap();
     for (i, title) in titles.iter().enumerate() {
+        let path = project.join(format!("0123abcd-0000-4000-8000-0000000000{i:02}.jsonl"));
         fs::write(
-            project.join(format!("0123abcd-0000-4000-8000-0000000000{i:02}.jsonl")),
+            &path,
             format!(
                 "{{\"type\":\"ai-title\",\"aiTitle\":\"{title}\"}}\n\
                  {{\"type\":\"user\",\"cwd\":{cwd},\"message\":{{\"role\":\"user\",\"content\":\"hi\"}}}}\n"
             ),
         )
         .unwrap();
+        // Distinct mtimes, the first title newest: the list is sorted by mtime,
+        // and files written within one tick would otherwise list in any order.
+        let mtime = std::time::SystemTime::now() - Duration::from_secs(60 * (i as u64 + 1));
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
     }
     config
 }
