@@ -243,6 +243,15 @@ pub fn run(model: &Model, id: &str, cwd: &Path, new_tab_wanted: bool) -> Result<
     Ok(())
 }
 
+/// `cck sessions --rename <id> <name>`: gives the session (an ID prefix is enough) a
+/// new title and says so.
+pub fn rename(model: &Model, id: &str, name: &str) -> Result<()> {
+    let (s, _) = find(model, id)?;
+    let title = crate::claude::rename::rename(&model.config, s, name)?;
+    println!("{}", lang().renamed(&s.id, &title));
+    Ok(())
+}
+
 /// True if `id` is the session Claude Code reports as its own (`own`).
 fn is_current_session(id: &str, own: Option<String>) -> bool {
     own.is_some_and(|o| !o.trim().is_empty() && o.trim().eq_ignore_ascii_case(id))

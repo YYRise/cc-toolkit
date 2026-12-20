@@ -111,7 +111,7 @@ fn changed_since_listed(session: &Session) -> bool {
 
 /// Refuses an id that is not a session id, and a transcript that is not directly in a
 /// project directory.
-fn check_session(config_dir: &Path, session: &Session) -> Result<()> {
+pub(super) fn check_session(config_dir: &Path, session: &Session) -> Result<()> {
     if !is_session_id(&session.id) {
         bail!("not a session id: {}", session.id);
     }

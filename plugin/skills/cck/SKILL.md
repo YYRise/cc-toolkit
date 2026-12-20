@@ -3,7 +3,8 @@ name: cck
 description: Find, search and reopen past Claude Code sessions on this machine with the cck CLI. Use when the user wants an earlier conversation ("the session where we discussed X", "上次讨论 X 的会话", "找一下之前的对话"), wants to go back into one ("resume / open that session", "恢复/打开/进入那个会话"), asks which sessions are running, or which favorite sessions Claude Code's cleanup will delete soon.
 # Only the invocations below run without asking. Claude Code matches by command
 # prefix, so keep this flag order. `--export` is deliberately not listed: it writes
-# whole conversations to disk, so it must ask first. Deleting needs the finder.
+# whole conversations to disk, so it must ask first. `--rename` is not listed
+# either: it writes to a transcript. Deleting needs the finder.
 allowed-tools:
   - Bash(cck s --json --search:*)
   - Bash(cck s --json -l:*)
@@ -101,6 +102,15 @@ instead, run `cck s --open <id> --new-tab` (flag after the id).
 
 Never run `claude --resume` or `claude attach` yourself: it would start a nested
 Claude Code inside your shell.
+
+## Rename
+
+Only when the user explicitly asks to rename a session: `cck s --rename <id> <new
+name>` (an id prefix is enough; the words after the id are the name). It appends one
+title line to the session's transcript, as `/rename` does, so expect a permission
+prompt; never run it on your own initiative. A running session is refused: cck says
+to use `/rename` inside it, which you cannot run; tell the user to type it. Needs
+cck 0.2.3 or later.
 
 ## Export
 

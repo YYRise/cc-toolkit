@@ -416,14 +416,24 @@ fn config_titled(dir: &Path, titles: &[&str]) -> tempfile::TempDir {
     fs::create_dir_all(&project).unwrap();
     let cwd = serde_json::to_string(&dir.to_string_lossy()).unwrap();
     for (i, title) in titles.iter().enumerate() {
+        let path = project.join(format!("0123abcd-0000-4000-8000-0000000000{i:02}.jsonl"));
         fs::write(
-            project.join(format!("0123abcd-0000-4000-8000-0000000000{i:02}.jsonl")),
+            &path,
             format!(
                 "{{\"type\":\"ai-title\",\"aiTitle\":\"{title}\"}}\n\
                  {{\"type\":\"user\",\"cwd\":{cwd},\"message\":{{\"role\":\"user\",\"content\":\"hi\"}}}}\n"
             ),
         )
         .unwrap();
+        // Distinct mtimes, the first title newest: the list is sorted by mtime,
+        // and files written within one tick would otherwise list in any order.
+        let mtime = std::time::SystemTime::now() - Duration::from_secs(60 * (i as u64 + 1));
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
     }
     config
 }
@@ -454,6 +464,13 @@ impl Tmux {
             std::thread::sleep(Duration::from_millis(30));
         }
     }
+}
+
+/// Whether the cursor (▶) is on the "beta two" row, the second of the fixture.
+fn on_beta(screen: &str) -> bool {
+    screen
+        .lines()
+        .any(|l| l.contains('▶') && l.split('│').next().unwrap_or("").contains("beta two"))
 }
 
 /// The line the cursor (▶) is on, without the preview pane to its right.
@@ -505,7 +522,7 @@ fn help_page_opens_and_returns_to_the_list_as_it_was() {
 
     // Move the cursor off the first row and type a query that keeps all three.
     t.keys("ui", &["Down"]);
-    let before = t.wait_screen("ui", "cursor moved", |s| !cursor_line(s).is_empty());
+    let before = t.wait_screen("ui", "cursor moved", on_beta);
     let cursor = cursor_line(&before);
 
     // F1, q: the same list and cursor.
@@ -558,4 +575,159 @@ fn help_page_opens_and_returns_to_the_list_as_it_was() {
     t.wait_screen("ui", "text mode after help", |s| {
         on_finder(s) && s.contains("Ctrl-T titles")
     });
+}
+
+/// The list rows of a screen: the lines with a session title, cut before the
+/// preview pane, without the query line.
+fn list_rows(screen: &str) -> Vec<String> {
+    screen
+        .lines()
+        .map(|l| l.split('│').next().unwrap_or("").trim_end())
+        .filter(|l| !l.contains("New name>") && !l.contains("Rename:"))
+        .filter(|l| {
+            ["alpha one", "beta two", "gamma three", "renamed by test"]
+                .iter()
+                .any(|t| l.contains(t))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Ctrl-R renames in the query line: the list does not move while typing; Enter
+/// writes the name and the list shows it on the same row; Esc and an empty name
+/// leave every file as it was; no other key does anything meanwhile.
+#[test]
+fn ctrl_r_renames_the_highlighted_session() {
+    let Some(t) = Tmux::start() else { return };
+    let (_p, project) = canonical_tempdir();
+    let config = config_titled(&project, &["alpha one", "beta two", "gamma three"]);
+    let data = tempfile::tempdir().unwrap();
+    let cck = t.cck(config.path(), &project, data.path());
+    let envs: String = cck
+        .get_envs()
+        .filter_map(|(k, v)| Some(format!("{}='{}' ", k.to_str()?, v?.to_str()?)))
+        .collect();
+    let shell = format!(
+        "cd '{}' && env -i TERM=xterm-256color {envs} '{}' s",
+        project.display(),
+        env!("CARGO_BIN_EXE_cck")
+    );
+    t.run(&[
+        "new-session",
+        "-d",
+        "-s",
+        "ui",
+        "-x",
+        "110",
+        "-y",
+        "30",
+        &shell,
+    ]);
+    let list = |s: &str| s.contains("Enter resume") && s.contains("alpha one");
+    t.wait_screen("ui", "the list", list);
+    let renaming = |s: &str| s.contains("New name>") && s.contains("Rename: Enter saves");
+    let file_of = |i: usize| {
+        let dir = fs::read_dir(config.path().join("projects"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        dir.join(format!("0123abcd-0000-4000-8000-0000000000{i:02}.jsonl"))
+    };
+    let files = || -> Vec<Vec<u8>> { (0..3).map(|i| fs::read(file_of(i)).unwrap()).collect() };
+
+    // Move the cursor off the first row, then type a search that keeps all three
+    // rows: the search comes back after the rename.
+    let before_files = files();
+    t.keys("ui", &["Down"]);
+    let moved = t.wait_screen("ui", "cursor moved", on_beta);
+    let cursor = cursor_line(&moved);
+    let rows = list_rows(&moved);
+    assert_eq!(rows.len(), 3, "{moved}");
+
+    // Ctrl-R: the prompt, the title in the line, the hint; the rows stay.
+    t.keys("ui", &["C-r"]);
+    let boxed = t.wait_screen("ui", "the name box", renaming);
+    assert!(boxed.contains("New name> beta two"), "{boxed}");
+    assert_eq!(list_rows(&boxed), rows, "{boxed}");
+    assert_eq!(cursor_line(&boxed), cursor, "{boxed}");
+
+    // Typing neither filters nor moves the cursor, even text no title contains.
+    t.keys("ui", &["-l", "zzqq"]);
+    let typed = t.wait_screen("ui", "typed", |s| s.contains("beta twozzqq"));
+    assert_eq!(list_rows(&typed), rows, "{typed}");
+    assert_eq!(cursor_line(&typed), cursor, "{typed}");
+    // Other keys do nothing: delete, favorite, select, move, search mode, help.
+    t.keys(
+        "ui",
+        &["C-x", "C-o", "Tab", "Up", "C-t", "F1", "C-v", "C-n"],
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    let still = t.screen("ui");
+    assert!(
+        renaming(&still) && still.contains("beta twozzqq"),
+        "{still}"
+    );
+    assert_eq!(list_rows(&still), rows, "{still}");
+    assert_eq!(cursor_line(&still), cursor, "{still}");
+    assert_eq!(files(), before_files);
+
+    // Esc: the finder as it was, files byte-identical.
+    t.keys("ui", &["Escape"]);
+    t.wait_screen("ui", "list after Esc", |s| {
+        list(s) && !renaming(s) && !s.contains("New name>") && cursor_line(s) == cursor
+    });
+    assert_eq!(files(), before_files);
+
+    // An emptied name cancels too.
+    t.keys("ui", &["C-r"]);
+    t.wait_screen("ui", "the name box again", renaming);
+    t.keys("ui", &["C-u", "Enter"]);
+    t.wait_screen("ui", "list after empty", |s| list(s) && !renaming(s));
+    assert_eq!(files(), before_files);
+
+    // Ctrl-G and Ctrl-C cancel as well, and do not leave the finder.
+    for key in ["C-g", "C-c"] {
+        t.keys("ui", &["C-r"]);
+        t.wait_screen("ui", "the name box for a cancel key", renaming);
+        t.keys("ui", &[key]);
+        t.wait_screen("ui", "list after a cancel key", |s| list(s) && !renaming(s));
+    }
+    assert_eq!(files(), before_files);
+
+    // Keys work again in the finder: a search narrows the list.
+    t.keys("ui", &["-l", "gam"]);
+    let searched = t.wait_screen("ui", "search typed", |s| {
+        s.contains("gam") && !s.contains("alpha one")
+    });
+    assert!(searched.contains("gamma three"), "{searched}");
+
+    // Enter saves, from a search that keeps one row: the name is typed over the title,
+    // and the search is back afterwards.
+    t.keys("ui", &["C-r"]);
+    let box2 = t.wait_screen("ui", "the name box a third time", renaming);
+    assert!(box2.contains("New name> gamma three"), "{box2}");
+    t.keys("ui", &["C-u"]);
+    t.keys("ui", &["-l", "renamed  by test"]);
+    t.keys("ui", &["Enter"]);
+    // The search "gam" no longer matches the new title: the list is empty, so clear
+    // the search to see the title.
+    t.wait_screen("ui", "finder back", |s| {
+        s.contains("Enter resume") && !renaming(s) && s.contains("❯ gam")
+    });
+    t.keys("ui", &["C-u"]);
+    t.wait_screen("ui", "the new title in the list", |s| {
+        list(s) && s.contains("renamed by test") && !s.contains("gamma three")
+    });
+    let after = fs::read_to_string(file_of(2)).unwrap();
+    let old = String::from_utf8(before_files[2].clone()).unwrap();
+    assert!(after.starts_with(&old), "{after}");
+    assert_eq!(
+        &after[old.len()..],
+        "{\"type\":\"custom-title\",\"customTitle\":\"renamed by test\",\"sessionId\":\"0123abcd-0000-4000-8000-000000000002\"}\n"
+    );
+    // The other files are untouched.
+    assert_eq!(&fs::read(file_of(0)).unwrap(), &before_files[0]);
+    assert_eq!(&fs::read(file_of(1)).unwrap(), &before_files[1]);
 }

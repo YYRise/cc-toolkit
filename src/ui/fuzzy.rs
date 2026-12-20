@@ -1,18 +1,19 @@
 //! Fuzzy finder UI built on skim: type to search titles (or, after Ctrl-T, the text of
-//! every message), Enter to resume, Ctrl-O to mark favorites, Ctrl-X to delete, Ctrl-S
+//! every message), Enter to resume, Ctrl-O to mark favorites, Ctrl-R to rename, Ctrl-X to delete, Ctrl-S
 //! to sort by time or size, preview pane on the right.
 
 use super::filter::row_tags;
 use super::leftovers::LeftoverItem;
 use super::open::{self, Reach, Went};
 use super::theme::{self, Seg};
-use super::{EXPIRY_ANSI, SOON_DAYS, export, helppage, hints, picked, range};
+use super::{EXPIRY_ANSI, SOON_DAYS, export, helppage, hints, picked, range, renaming};
 use super::{
     Heading, Marked, Model, Outcome, Sort, confirm_and_delete, display_title, no_color_unset,
     project_label, project_label_of, prompt, running_mark, toggle_favorites,
 };
 use crate::claude::delete::PartKind;
 use crate::claude::parse::{Role, preview_messages};
+use crate::claude::rename;
 use crate::claude::resume::{self, Place};
 use crate::claude::session::Session;
 use crate::i18n::lang;
@@ -402,6 +403,7 @@ enum Act {
     Favorite,
     NewTab,
     Export,
+    Rename,
     Help,
 }
 
@@ -409,7 +411,7 @@ enum Act {
 /// Ctrl-D and Ctrl-G stay skim's "quit", so muscle memory never deletes anything.
 /// Alt-Enter only arrives when the terminal's Option key sends Esc+ (not iTerm's
 /// default), so Ctrl-V does the same.
-const KEY_BINDS: [(&str, Act); 9] = [
+const KEY_BINDS: [(&str, Act); 10] = [
     ("ctrl-v", Act::NewTab),
     ("alt-enter", Act::NewTab),
     ("ctrl-f", Act::Fork),
@@ -418,6 +420,8 @@ const KEY_BINDS: [(&str, Act); 9] = [
     ("ctrl-x", Act::Delete),
     ("ctrl-t", Act::SwitchMode),
     ("ctrl-s", Act::Sort),
+    // skim's regex toggle, which cck does not use.
+    ("ctrl-r", Act::Rename),
     // skim's "end of line" for the query; End does that too.
     ("ctrl-e", Act::Export),
 ];
@@ -490,6 +494,7 @@ fn act_of(event: &Event) -> Act {
         // Enter with rows selected (see `picked`): as Ctrl-X.
         Event::Action(Action::Accept(Some(key))) if key == picked::PICKED => Act::Delete,
         Event::Action(Action::Accept(Some(key))) if key == HELP => Act::Help,
+        Event::Action(Action::Accept(Some(key))) if key == renaming::SAVE => Act::Rename,
         Event::Action(Action::Accept(Some(key))) => KEY_BINDS
             .iter()
             .find(|(k, _)| k == key)
@@ -506,7 +511,7 @@ pub fn run(model: &mut Model) -> Result<()> {
     // Built on the first switch to content mode, kept across switches.
     let mut index: Option<Vec<Arc<ContentRow>>> = None;
     // One line for the next header, e.g. why a key did nothing.
-    let mut notice: Option<&str> = None;
+    let mut notice: Option<String> = None;
     // The row the cursor was on when the help page was opened, to put it back there.
     let mut cursor_row: Option<String> = None;
     loop {
@@ -566,6 +571,14 @@ pub fn run(model: &mut Model) -> Result<()> {
         let mut options = builder.build().map_err(|e| anyhow!("skim options: {e}"))?;
         range::install(&mut options, &items);
         picked::install(&mut options);
+        // Ctrl-R edits in the query line; Enter there saves, see `renaming`.
+        let titles = model
+            .groups
+            .iter()
+            .flat_map(|g| g.sessions.iter())
+            .map(|s| (s.id.clone(), s.title.clone()))
+            .collect();
+        let renaming = renaming::install(&mut options, titles, row_session_id, color);
         if let Some(key) = cursor_row.take() {
             restore_cursor(&mut options, key);
         }
@@ -584,6 +597,7 @@ pub fn run(model: &mut Model) -> Result<()> {
         }
         query = output.query.clone();
         let act = act_of(&output.final_event);
+        let renamed = renaming.take();
         match act {
             Act::SwitchMode => {
                 mode = match mode {
@@ -595,6 +609,20 @@ pub fn run(model: &mut Model) -> Result<()> {
             Act::Help => {
                 cursor_row = output.current.as_ref().and_then(row_key);
                 helppage::show()?;
+                continue;
+            }
+            Act::Rename => {
+                // Back on the same row, whatever the new title does to the order.
+                cursor_row = output.current.as_ref().and_then(row_key);
+                if let Some(r) = renamed {
+                    // The query line held the name: the search is the one before.
+                    query = r.query;
+                    notice = rename_session(model, &r.id, &r.name)?;
+                    // The rows of message text carry the title.
+                    index = None;
+                } else if matches!(target(output.current.as_ref()), Target::Leftover) {
+                    notice = Some(l.leftover_refused().to_string());
+                }
                 continue;
             }
             Act::Sort => {
@@ -609,7 +637,7 @@ pub fn run(model: &mut Model) -> Result<()> {
                 let id = match target(output.current.as_ref()) {
                     Target::Session(id) => id,
                     Target::Leftover => {
-                        notice = Some(l.leftover_refused());
+                        notice = Some(l.leftover_refused().to_string());
                         continue;
                     }
                     Target::Nothing => continue, // a group header
@@ -700,7 +728,7 @@ pub fn run(model: &mut Model) -> Result<()> {
         let (ids, leftover_ids) = picked_ids(&chosen);
         if act == Act::Export {
             if !leftover_ids.is_empty() {
-                notice = Some(l.leftover_refused());
+                notice = Some(l.leftover_refused().to_string());
             }
             if ids.is_empty() {
                 continue; // only leftovers or group headers
@@ -717,7 +745,7 @@ pub fn run(model: &mut Model) -> Result<()> {
         }
         if act == Act::Favorite {
             if !leftover_ids.is_empty() {
-                notice = Some(l.leftover_refused());
+                notice = Some(l.leftover_refused().to_string());
             }
             if ids.is_empty() {
                 continue; // only leftovers or group headers
@@ -762,6 +790,21 @@ pub fn run(model: &mut Model) -> Result<()> {
                 }
             }
         }
+    }
+}
+
+/// Writes `name` as the title of session `id`. A refusal or a failure comes back as
+/// the notice to show over the list; saving gives none.
+fn rename_session(model: &mut Model, id: &str, name: &str) -> Result<Option<String>> {
+    let Some((s, _)) = model.find(id) else {
+        return Ok(None);
+    };
+    match rename::rename(&model.config, s, name) {
+        Ok(_) => {
+            model.reload()?;
+            Ok(None)
+        }
+        Err(e) => Ok(Some(format!("{e:#}"))),
     }
 }
 
@@ -1830,11 +1873,11 @@ mod tests {
         }
         assert_eq!(
             crate::i18n::Lang::Zh.fuzzy_keys(false),
-            "Enter 恢复  Ctrl-V 新标签  Ctrl-T 搜内容  Ctrl-O 收藏  Tab 多选  Ctrl-X 删除  ?/F1 帮助  Esc 退出"
+            "Enter 恢复  Ctrl-V 新标签  Ctrl-T 搜内容  Ctrl-O 收藏  Ctrl-R 改名  Tab 多选  Ctrl-X 删除  ?/F1 帮助  Esc 退出"
         );
         assert_eq!(
             crate::i18n::Lang::En.fuzzy_keys(true),
-            "Enter resume  Ctrl-V tab  Ctrl-T titles  Ctrl-O fav  Tab select  Ctrl-X delete  ?/F1 help  Esc quit"
+            "Enter resume  Ctrl-V tab  Ctrl-T titles  Ctrl-O fav  Ctrl-R rename  Tab select  Ctrl-X delete  ?/F1 help  Esc quit"
         );
     }
 

@@ -11,6 +11,7 @@ pub mod menu;
 pub mod open;
 pub mod picked;
 pub mod range;
+pub mod renaming;
 pub mod report;
 pub mod tasks;
 pub mod theme;
