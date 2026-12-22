@@ -1,5 +1,5 @@
 //! Fuzzy finder UI built on skim: type to search titles (or, after Ctrl-T, the text of
-//! every message), Enter to resume, Ctrl-O to mark favorites, Ctrl-R to rename, Ctrl-X to delete, Ctrl-S
+//! every message), Enter to resume, Ctrl-O to mark favorites, Ctrl-R to rename, Alt-R to renew, Ctrl-X to delete, Ctrl-S
 //! to sort by time or size, preview pane on the right.
 
 use super::filter::row_tags;
@@ -13,9 +13,9 @@ use super::{
 };
 use crate::claude::delete::PartKind;
 use crate::claude::parse::{Role, preview_messages};
-use crate::claude::rename;
 use crate::claude::resume::{self, Place};
 use crate::claude::session::Session;
+use crate::claude::{rename, renew};
 use crate::i18n::lang;
 use crate::text::{
     char_width, human_size, pad_left, pad_right, short_time, str_width, truncate, wrap_ansi,
@@ -404,6 +404,7 @@ enum Act {
     NewTab,
     Export,
     Rename,
+    Renew,
     Help,
 }
 
@@ -411,7 +412,7 @@ enum Act {
 /// Ctrl-D and Ctrl-G stay skim's "quit", so muscle memory never deletes anything.
 /// Alt-Enter only arrives when the terminal's Option key sends Esc+ (not iTerm's
 /// default), so Ctrl-V does the same.
-const KEY_BINDS: [(&str, Act); 10] = [
+const KEY_BINDS: [(&str, Act); 11] = [
     ("ctrl-v", Act::NewTab),
     ("alt-enter", Act::NewTab),
     ("ctrl-f", Act::Fork),
@@ -424,6 +425,8 @@ const KEY_BINDS: [(&str, Act); 10] = [
     ("ctrl-r", Act::Rename),
     // skim's "end of line" for the query; End does that too.
     ("ctrl-e", Act::Export),
+    // Not in skim's default keys; arrives only when Option sends Esc+, like Alt-Enter.
+    ("alt-r", Act::Renew),
 ];
 
 /// What the help keys close skim with: `accept(help)`. Not a key name, so no key can
@@ -625,6 +628,22 @@ pub fn run(model: &mut Model) -> Result<()> {
                 }
                 continue;
             }
+            Act::Renew => {
+                // Back on the same row; the list is rebuilt, so the ⌛ marks go.
+                cursor_row = output.current.as_ref().and_then(row_key);
+                let mut chosen = output.selected_items;
+                if chosen.is_empty() {
+                    chosen.extend(output.current);
+                }
+                let (ids, leftover_ids) = picked_ids(&chosen);
+                if ids.is_empty() && leftover_ids.is_empty() {
+                    continue; // only group headers
+                }
+                notice = renew_sessions(model, &ids, !leftover_ids.is_empty())?;
+                // The rows of message text carry the countdown.
+                index = None;
+                continue;
+            }
             Act::Sort => {
                 model.sort = match model.sort {
                     Sort::Time => Sort::Size,
@@ -806,6 +825,37 @@ fn rename_session(model: &mut Model, id: &str, name: &str) -> Result<Option<Stri
         }
         Err(e) => Ok(Some(format!("{e:#}"))),
     }
+}
+
+/// Renews the sessions `ids` and reloads the list. The notice for the header says how
+/// many were renewed and why some were not (`leftover_picked`: leftovers cannot be).
+fn renew_sessions(
+    model: &mut Model,
+    ids: &[String],
+    leftover_picked: bool,
+) -> Result<Option<String>> {
+    let l = lang();
+    let mut done = 0;
+    let mut problems: Vec<String> = Vec::new();
+    for id in ids {
+        let Some((s, _)) = model.find(id) else {
+            continue;
+        };
+        match renew::renew(&model.config, s) {
+            Ok(()) => done += 1,
+            Err(e) => problems.push(format!("{e:#}")),
+        }
+    }
+    if leftover_picked {
+        problems.push(l.leftover_refused().to_string());
+    }
+    model.reload()?;
+    let mut parts = Vec::new();
+    if done > 0 {
+        parts.push(l.renewed_count(done));
+    }
+    parts.extend(problems.into_iter().take(1));
+    Ok((!parts.is_empty()).then(|| parts.join("; ")))
 }
 
 /// Identifies a row across runs of skim (rows are made anew each time): the session
@@ -1810,6 +1860,7 @@ mod tests {
         assert_eq!(act_of(&accept(Some("ctrl-v"))), Act::NewTab);
         assert_eq!(act_of(&accept(Some("alt-enter"))), Act::NewTab);
         assert_eq!(act_of(&accept(Some("ctrl-e"))), Act::Export);
+        assert_eq!(act_of(&accept(Some("alt-r"))), Act::Renew);
         // skim knows every key name we bind.
         for (key, _) in KEY_BINDS {
             assert!(skim::binds::parse_key(key).is_ok(), "{key}");

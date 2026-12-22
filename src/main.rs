@@ -5,7 +5,7 @@ mod init;
 mod text;
 mod ui;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::{Arg, ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand};
 use claude::same_dir;
 use claude::session::encode_project_dir;
@@ -92,17 +92,19 @@ struct SessionsArgs {
     menu: bool,
     #[arg(short, long)]
     list: bool,
-    #[arg(long, value_name = "ID", conflicts_with_all = ["menu", "list", "all_projects", "search", "json", "project", "since", "before", "fav", "running", "due", "branch"])]
+    #[arg(long, value_name = "ID", conflicts_with_all = ["menu", "list", "all_projects", "search", "json", "project", "since", "before", "fav", "running", "due", "branch", "renew"])]
     open: Option<String>,
     #[arg(long, requires = "open")]
     new_tab: bool,
-    #[arg(long, value_names = ["ID", "NAME"], num_args = 2.., conflicts_with_all = ["menu", "list", "all_projects", "open", "export", "search", "json", "project", "since", "before", "fav", "running", "due", "branch"])]
+    #[arg(long, value_names = ["ID", "NAME"], num_args = 2.., conflicts_with_all = ["menu", "list", "all_projects", "open", "export", "search", "json", "project", "since", "before", "fav", "running", "due", "branch", "renew"])]
     rename: Vec<String>,
+    #[arg(long, value_name = "ID", num_args = 0.., conflicts_with_all = ["menu", "list", "open", "rename", "search", "json", "export"])]
+    renew: Option<Vec<String>>,
     #[arg(long, value_name = "TEXT", conflicts_with_all = ["menu", "list"])]
     search: Option<String>,
     #[arg(long, conflicts_with = "menu")]
     json: bool,
-    #[arg(long, value_name = "ID", num_args = 1.., conflicts_with_all = ["menu", "list", "open", "rename", "search", "json", "project", "since", "before", "fav", "running", "due", "branch"])]
+    #[arg(long, value_name = "ID", num_args = 1.., conflicts_with_all = ["menu", "list", "open", "rename", "search", "json", "project", "since", "before", "fav", "running", "due", "branch", "renew"])]
     export: Vec<String>,
     #[arg(long, value_name = "DIR", requires = "export")]
     to: Option<PathBuf>,
@@ -256,6 +258,7 @@ fn localize(root: clap::Command, l: Lang, visible_aliases: bool) -> clap::Comman
                     .mut_arg("open", |a| a.help(l.help_open()))
                     .mut_arg("new_tab", |a| a.help(l.help_new_tab()))
                     .mut_arg("rename", |a| a.help(l.help_rename()))
+                    .mut_arg("renew", |a| a.help(l.help_renew()))
                     .mut_arg("search", |a| a.help(l.help_search()))
                     .mut_arg("json", |a| a.help(l.help_json()))
                     .mut_arg("export", |a| a.help(l.help_export()))
@@ -319,6 +322,24 @@ fn sessions(args: SessionsArgs) -> Result<()> {
     if let [id, name @ ..] = args.rename.as_slice() {
         let model = ui::Model::load(config, cwd, true)?;
         return ui::open::rename(&model, id, &name.join(" "));
+    }
+    if let Some(ids) = &args.renew {
+        let filters = args.filters();
+        if !ids.is_empty() {
+            if filters.any() {
+                bail!("{}", lang().renew_ids_and_filters());
+            }
+            let model = ui::Model::load(config, cwd, true)?;
+            return ui::open::renew(&model, ids);
+        }
+        // Without IDs the filters pick the sessions; -a alone picks nothing, so it
+        // does not count: renewing a whole machine must never be one flag away.
+        if !filters.any() {
+            bail!("{}", lang().renew_needs_target());
+        }
+        let all = args.all_projects || args.project.is_some();
+        let model = ui::Model::load_filtered(config, cwd, all, filters)?;
+        return ui::open::renew(&model, ids);
     }
     if !args.export.is_empty() {
         let model = ui::Model::load(config, cwd, true)?;

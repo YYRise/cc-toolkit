@@ -473,6 +473,13 @@ fn on_beta(screen: &str) -> bool {
         .any(|l| l.contains('▶') && l.split('│').next().unwrap_or("").contains("beta two"))
 }
 
+/// Whether the cursor (▶) is on the row titled `title`.
+fn on_row(screen: &str, title: &str) -> bool {
+    screen
+        .lines()
+        .any(|l| l.contains('▶') && l.split('│').next().unwrap_or("").contains(title))
+}
+
 /// The line the cursor (▶) is on, without the preview pane to its right.
 fn cursor_line(screen: &str) -> String {
     screen
@@ -730,4 +737,140 @@ fn ctrl_r_renames_the_highlighted_session() {
     // The other files are untouched.
     assert_eq!(&fs::read(file_of(0)).unwrap(), &before_files[0]);
     assert_eq!(&fs::read(file_of(1)).unwrap(), &before_files[1]);
+}
+
+/// Alt-R renews the Tab-selected sessions, else the highlighted one: the transcript's
+/// modified time becomes now and nothing else in the file changes, the cleanup mark
+/// goes, the session moves to the top with the cursor still on it, and a notice says
+/// how many. Nothing happens in the name box of Ctrl-R.
+#[test]
+fn alt_r_renews_the_selected_or_highlighted_sessions() {
+    let Some(t) = Tmux::start() else { return };
+    let (_p, project) = canonical_tempdir();
+    let config = config_titled(&project, &["alpha one", "beta two", "gamma three"]);
+    let file_of = |i: usize| {
+        let dir = fs::read_dir(config.path().join("projects"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        dir.join(format!("0123abcd-0000-4000-8000-0000000000{i:02}.jsonl"))
+    };
+    // alpha: 1 minute old; beta and gamma: due (2 and 1 days left of the 30).
+    for (i, days) in [(1, 28), (2, 29)] {
+        let t = std::time::SystemTime::now() - Duration::from_secs(days * 86_400 + 60);
+        fs::File::options()
+            .write(true)
+            .open(file_of(i))
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+    let mtime = |i: usize| fs::metadata(file_of(i)).unwrap().modified().unwrap();
+    let is_fresh = |i: usize| {
+        std::time::SystemTime::now()
+            .duration_since(mtime(i))
+            .unwrap_or_default()
+            < Duration::from_secs(30)
+    };
+    let files = || -> Vec<Vec<u8>> { (0..3).map(|i| fs::read(file_of(i)).unwrap()).collect() };
+    let (m0, m1, m2) = (mtime(0), mtime(1), mtime(2));
+    let bytes = files();
+
+    let data = tempfile::tempdir().unwrap();
+    let cck = t.cck(config.path(), &project, data.path());
+    let envs: String = cck
+        .get_envs()
+        .filter_map(|(k, v)| Some(format!("{}='{}' ", k.to_str()?, v?.to_str()?)))
+        .collect();
+    let shell = format!(
+        "cd '{}' && env -i TERM=xterm-256color {envs} '{}' s",
+        project.display(),
+        env!("CARGO_BIN_EXE_cck")
+    );
+    t.run(&[
+        "new-session",
+        "-d",
+        "-s",
+        "ui",
+        "-x",
+        "110",
+        "-y",
+        "30",
+        &shell,
+    ]);
+    // The titles of the rows marked as due.
+    let due = |s: &str| -> Vec<&'static str> {
+        ["alpha one", "beta two", "gamma three"]
+            .into_iter()
+            .filter(|title| {
+                s.lines()
+                    .map(|l| l.split('│').next().unwrap_or(""))
+                    .any(|l| l.contains(title) && l.contains('⌛'))
+            })
+            .collect()
+    };
+    let first = t.wait_screen("ui", "the list with two due sessions", |s| {
+        s.contains("Enter resume") && due(s) == ["beta two", "gamma three"]
+    });
+    assert!(!first.contains("Renewed"), "{first}");
+
+    // In the name box of Ctrl-R, Alt-R is neither a key nor a letter.
+    t.keys("ui", &["Down"]);
+    t.wait_screen("ui", "cursor on beta", on_beta);
+    t.keys("ui", &["C-r"]);
+    t.wait_screen("ui", "the name box", |s| s.contains("New name> beta two"));
+    t.keys("ui", &["M-r"]);
+    std::thread::sleep(Duration::from_millis(400));
+    let boxed = t.screen("ui");
+    assert!(
+        boxed.contains("Rename: Enter saves") && boxed.contains("New name> beta two"),
+        "{boxed}"
+    );
+    assert!(
+        !boxed.contains("beta twor") && !boxed.contains("Renewed"),
+        "{boxed}"
+    );
+    assert_eq!((mtime(0), mtime(1), mtime(2)), (m0, m1, m2));
+    t.keys("ui", &["Escape"]);
+    t.wait_screen("ui", "list after Esc", |s| {
+        s.contains("Enter resume") && !s.contains("New name>") && on_beta(s)
+    });
+
+    // Alt-R on the highlighted one (beta): its mark goes, it moves to the top with
+    // the cursor, the notice shows, and only its modified time changed.
+    t.keys("ui", &["M-r"]);
+    let renewed = t.wait_screen("ui", "beta renewed", |s| {
+        s.contains("Renewed 1 session") && due(s) == ["gamma three"] && on_beta(s)
+    });
+    assert_eq!(
+        list_rows(&renewed)[0].split_whitespace().last(),
+        Some("two"),
+        "{renewed}"
+    );
+    assert!(is_fresh(1) && !is_fresh(0) && !is_fresh(2));
+    assert_eq!((mtime(0), mtime(2)), (m0, m2));
+    assert_eq!(files(), bytes);
+
+    // With a row selected, the selected one is renewed, not the highlighted one:
+    // select gamma (last), move up to alpha, renew.
+    t.keys("ui", &["Down", "Down"]);
+    t.wait_screen("ui", "cursor on gamma", |s| on_row(s, "gamma three"));
+    t.keys("ui", &["Tab"]);
+    t.wait_screen("ui", "gamma selected", |s| {
+        s.lines().any(|l| {
+            let l = l.split('│').next().unwrap_or("");
+            l.contains('✓') && l.contains("gamma three")
+        })
+    });
+    t.keys("ui", &["Up"]);
+    t.wait_screen("ui", "cursor on alpha", |s| on_row(s, "alpha one"));
+    t.keys("ui", &["M-r"]);
+    let renewed = t.wait_screen("ui", "gamma renewed", |s| {
+        s.contains("Renewed 1 session") && due(s).is_empty() && !s.contains('✓')
+    });
+    assert!(is_fresh(2) && !is_fresh(0), "{renewed}");
+    assert_eq!(mtime(0), m0);
+    assert_eq!(files(), bytes);
 }

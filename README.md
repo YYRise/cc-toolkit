@@ -78,6 +78,8 @@ cck s -m                # numbered menu instead of the fuzzy finder
 cck s -l                # print the list and exit (default when output is not a terminal)
 cck s --open <ID>       # go to a session without the finder (see "From Claude Code" below)
 cck s --rename <ID> <NAME>  # rename a session, as /rename does (see "Rename" below)
+cck s --renew <ID>...   # restart the cleanup clock of sessions (see "Renew" below)
+cck s --due --fav --renew  # ... of every favorite about to be cleaned up
 cck s --search "kms key" -a  # search message text and print the matches
 cck s -l --json         # JSON output (also with --search)
 cck s --since 3d --fav  # only sessions matching every filter (see "Filters" below)
@@ -102,6 +104,7 @@ Fuzzy finder keys:
 | Ctrl-S | switch between sorting by time and by size (only when searching titles); by size, sessions of all projects form one list, largest first, with leftovers (sessions with no transcript left; see *What gets deleted* below) among them |
 | Ctrl-O | mark / unmark the selected sessions as favorites (the highlighted one if none is selected) |
 | Ctrl-R | rename the highlighted session: the search line turns into a name line holding its title, Enter saves, Esc or an empty name cancels; see *Rename* below |
+| Alt-R | renew the selected sessions (the highlighted one if none is selected): restart Claude Code's cleanup clock without changing their content; see *Renew* below. Needs the terminal's Option key to send Esc+ (not iTerm's default), as Alt-Enter does |
 | Ctrl-E | export the selected sessions (the highlighted one if none is selected) to Markdown in `cck-export/` under the current directory; see *Export* below |
 | Tab | select / unselect (multi-select) |
 | Ctrl-L | select a range: press it on the first row (it gets a ◆), move to the last and press it again; every row in between is selected. Rows already selected stay selected and project headers are skipped. Typing a search forgets the first row |
@@ -157,7 +160,7 @@ The skill declares `allowed-tools` for three read-only forms, `cck s --json --se
 
 ### Filters
 
-Flags of `cck s` narrow the sessions before the finder opens, and apply to `-m`, `-l`, `--json` and `--search` too (a search then reads only the sessions that pass). All flags given must match. The finder header shows them; Ctrl-T full-text search uses the same set. They cannot be combined with `--open`, `--rename` or `--export`.
+Flags of `cck s` narrow the sessions before the finder opens, and apply to `-m`, `-l`, `--json` and `--search` too (a search then reads only the sessions that pass). All flags given must match. The finder header shows them; Ctrl-T full-text search uses the same set. They cannot be combined with `--open`, `--rename` or `--export`; with `--renew` they pick the sessions to renew.
 
 | Flag | Keeps |
 |---|---|
@@ -186,6 +189,8 @@ Inside the finder (searching titles), every row also carries hidden tags. Type t
 Examples: `'is:fav`, `!is:run`, `'is:due | 'is:fav`, `'p:shop 'b:main redis`. The tags are the same English words in every UI language, and they do not apply in full-text mode.
 
 **Rename** (Ctrl-R, or `cck s --rename <ID> <NAME>`; an ID prefix is enough) gives a session a new title the way Claude Code's `/rename` does: it appends one `custom-title` line to the end of the session's transcript and leaves everything already in it alone (a transcript whose last line is cut short gets a line break first). The name is put on one line (runs of whitespace become one space), trimmed, and cut to 200 characters; an empty name cancels. In the finder the search line turns into a name line (prompt `New name>`) that starts with the current title, and the list stays exactly as it is while you type; Enter saves, Esc cancels, and the finder is back on the same session with the same search. No other key works meanwhile. A **running session is refused**: Claude Code keeps its title in memory and writes it again from time to time, which would put the old one back, so use `/rename` inside that session. Writing to the transcript also updates its modified time, so the session moves to the top of the list and its cleanup countdown starts over.
+
+**Renew** (Alt-R, or `cck s --renew [ID...]`) restarts the cleanup countdown of a session without touching what is in it. Claude Code deletes a transcript whose last modification is older than `cleanupPeriodDays`, and cck counts down from the same time, the modified time of the session's `.jsonl` file; renewing sets exactly that to now. The file is opened read-only and no byte is written, so the conversation, its size and its contents stay as they are; the session moves to the top of the list and loses its ⌛ mark. In the finder, Alt-R renews the Tab-selected sessions, or the highlighted one if none is selected, asks nothing (it changes nothing that matters), and shows `Renewed N sessions` over the list; the search, the mode and the cursor stay. Alt-R needs the terminal's Option key to send Esc+ (iTerm's default does not; Terminal.app has "Use Option as Meta key"). A running session can be renewed too: Claude Code writes to its transcript all the time anyway. From the shell, `cck s --renew <ID>...` renews those sessions (an ID prefix is enough), and `cck s --due --fav --renew` renews every session the filters keep; it prints one line per session and the total. With no IDs and no filter it refuses, and `-a` alone is not a filter, so one mistyped command never renews everything. The session-start reminder for favorites close to cleanup names this command.
 
 **Export** (Ctrl-E, or `cck s --export <ID>...`; an ID prefix is enough) writes one Markdown file per session: a head with the title, ID, project, times and the resume command, then what you typed and what Claude replied, in order. Tool calls, tool output and thinking are left out, and so are the wrappers Claude Code adds to your messages (system reminders, slash command echoes); Claude's replies are kept as written. A summary Claude Code wrote when it compacted the conversation is kept, folded. Files are named `<start date>-<title>-<ID start>.md`; exporting the same session again replaces its file. They are readable by you only (mode 600). When cck makes `cck-export/`, it puts a `.gitignore` in it, since conversations may hold secrets and the folder may sit inside a repository; delete it to commit them. cck never changes Claude Code's files to export.
 
