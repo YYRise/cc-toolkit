@@ -612,6 +612,44 @@ impl Lang {
              session is refused: use /rename inside it",
         )
     }
+    pub fn renewed_count(self, n: usize) -> String {
+        match self {
+            Lang::Zh => format!("已续期 {n} 个会话"),
+            Lang::En => format!("Renewed {n} {}", by_count(n, "session", "sessions")),
+        }
+    }
+    pub fn renew_failed_count(self, n: usize) -> String {
+        match self {
+            Lang::Zh => format!("{n} 个会话续期失败"),
+            Lang::En => format!(
+                "{n} {} could not be renewed",
+                by_count(n, "session", "sessions")
+            ),
+        }
+    }
+    pub fn renew_needs_target(self) -> &'static str {
+        self.pick(
+            "--renew 要给会话 ID，或用 --due、--fav、--project、--since、--before、--branch、--running 之一圈定范围；不会一次续期全部会话",
+            "--renew needs session IDs, or one of --due, --fav, --project, --since, --before, --branch, --running to pick the sessions; it never renews everything",
+        )
+    }
+    pub fn renew_ids_and_filters(self) -> &'static str {
+        self.pick(
+            "--renew 给了会话 ID 就不能再加过滤参数",
+            "--renew takes either session IDs or filters, not both",
+        )
+    }
+    pub fn help_renew(self) -> &'static str {
+        self.pick(
+            "续期：把会话对话记录的修改时间改成现在，让 Claude Code 的清理重新计时，内容不变。\n\
+             --renew <ID>...（ID 可只给开头几位），或配合 --due、--fav、--project 等过滤参数\n\
+             续期符合条件的全部会话，如 --due --fav --renew；不给 ID 也不给过滤参数会被拒绝",
+            "Renew: set the transcript's modified time to now so Claude Code's cleanup clock\n\
+             starts over; the content is not changed. --renew <ID>... (a prefix is enough), or\n\
+             with --due, --fav, --project etc. every session that matches, e.g. --due --fav\n\
+             --renew; with neither IDs nor a filter it is refused",
+        )
+    }
     pub fn search_empty(self) -> &'static str {
         self.pick("搜索内容为空", "Nothing to search for")
     }
@@ -640,12 +678,12 @@ impl Lang {
     pub fn favorites_expiring(self, items: &[String], period: u64) -> String {
         match self {
             Lang::Zh => format!(
-                "cck：{} 个收藏的会话快被 Claude Code 自动清理了：{}。继续对话会重新计时；想长期保留，把 ~/.claude/settings.json 的 cleanupPeriodDays（现为 {period}）调大",
+                "cck：{} 个收藏的会话快被 Claude Code 自动清理了：{}。继续对话会重新计时，或运行 cck s --due --fav --renew 一次续期；想长期保留，把 ~/.claude/settings.json 的 cleanupPeriodDays（现为 {period}）调大",
                 items.len(),
                 items.join("、")
             ),
             Lang::En => format!(
-                "cck: Claude Code's cleanup will soon delete {} favorite {}: {}. Continuing a session restarts its clock; to keep sessions longer, raise cleanupPeriodDays (now {period}) in ~/.claude/settings.json",
+                "cck: Claude Code's cleanup will soon delete {} favorite {}: {}. Continuing a session restarts its clock, or run cck s --due --fav --renew to renew them at once; to keep sessions longer, raise cleanupPeriodDays (now {period}) in ~/.claude/settings.json",
                 items.len(),
                 by_count(items.len(), "session", "sessions"),
                 items.join(", ")
@@ -1217,6 +1255,9 @@ Keys of each screen: cck s --help, cck t --help",
   Ctrl-R  给光标所在的会话改名：搜索框变成改名框，里面是当前标题，回车保存，Esc 或留空取消。
           和 /rename 一样在对话记录末尾追加一行；正在运行的会话不能改，
           请在其中用 /rename。命令行：cck s --rename <ID> <新名称>
+  Alt-R   续期选中的会话（没选就是光标所在的）：把对话记录的修改时间改成现在，Claude Code
+          的清理重新计时，⌛ 消失，内容不变，不用确认。需要 Option 键设为 Esc+。
+          命令行：cck s --due --fav --renew
   Ctrl-E  把选中的会话（没选就是光标所在的）导出成 Markdown，放进当前目录的
           cck-export/：只有你和 Claude 写的文字，不含工具调用和输出
   Tab     多选
@@ -1263,6 +1304,10 @@ Keys of each screen: cck s --help, cck t --help",
           holding its title; Enter saves, Esc or an empty name cancels. Like /rename it appends one line to the
           transcript; a running session is refused, use /rename inside it.
           From the shell: cck s --rename <ID> <NAME>
+  Alt-R   renew the selected sessions (the highlighted one if none is): set the
+          transcript's modified time to now so Claude Code's cleanup clock starts over,
+          the ⌛ goes away, the content is not changed, no confirmation. Needs the Option
+          key to send Esc+. From the shell: cck s --due --fav --renew
   Ctrl-E  export the selected sessions (the highlighted one if none is) to Markdown
           in cck-export/ under the current directory: the text you and Claude
           wrote, not tool calls or output
@@ -1555,6 +1600,10 @@ const HELP_PAGE_ZH: &str = "\
   Ctrl-R  给光标所在的会话改名：搜索框变成改名框，里面是当前标题，回车保存，Esc 或留空取消；列表不动，回到原来的搜索词和光标位置
   和 /rename 一样，在对话记录末尾追加一行，已有内容不动。正在运行的会话不能改，请在其中用 /rename。命令行：cck s --rename <ID> <新名称>
 
+## 续期
+  Alt-R   续期选中的会话（没选就是光标所在的）：把对话记录的修改时间改成现在，Claude Code 的清理重新计时，⌛ 消失，会话移到列表最上面；内容不变，不用确认，正在运行的会话也可以。需要终端的 Option 键设为 Esc+（iTerm 默认不是）
+  命令行：cck s --renew <ID>...，或 cck s --due --fav --renew 续期符合过滤条件的全部会话
+
 ## 选择
   Tab     多选
   Ctrl-L  区间选择：在起点按一次（行首出现 ◆），移到终点再按一次，选中两者之间的所有行；改搜索词后起点作废
@@ -1615,6 +1664,10 @@ const HELP_PAGE_EN: &str = "\
 ## Rename
   Ctrl-R  rename the highlighted session: the search box becomes a name box holding its title, Enter saves, Esc or an empty name cancels; the list stays put and the same query and cursor come back
   Like /rename, it appends one line to the transcript and leaves the rest alone. A running session is refused: use /rename inside it. From the shell: cck s --rename <ID> <NAME>
+
+## Renew
+  Alt-R   renew the selected sessions (the highlighted one if none is): set the transcript's modified time to now so Claude Code's cleanup clock starts over; the ⌛ goes away and the session moves to the top. The content is not changed, there is no confirmation, and a running session is fine. Needs the terminal's Option key to send Esc+ (iTerm's default does not)
+  From the shell: cck s --renew <ID>..., or cck s --due --fav --renew to renew every session the filters match
 
 ## Select
   Tab     select several

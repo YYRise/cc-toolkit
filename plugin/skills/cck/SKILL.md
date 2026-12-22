@@ -3,8 +3,8 @@ name: cck
 description: Find, search and reopen past Claude Code sessions on this machine with the cck CLI. Use when the user wants an earlier conversation ("the session where we discussed X", "上次讨论 X 的会话", "找一下之前的对话"), wants to go back into one ("resume / open that session", "恢复/打开/进入那个会话"), asks which sessions are running, or which favorite sessions Claude Code's cleanup will delete soon.
 # Only the invocations below run without asking. Claude Code matches by command
 # prefix, so keep this flag order. `--export` is deliberately not listed: it writes
-# whole conversations to disk, so it must ask first. `--rename` is not listed
-# either: it writes to a transcript. Deleting needs the finder.
+# whole conversations to disk, so it must ask first. `--rename` and `--renew` are not
+# listed either: they write to (or touch) a transcript. Deleting needs the finder.
 allowed-tools:
   - Bash(cck s --json --search:*)
   - Bash(cck s --json -l:*)
@@ -112,6 +112,16 @@ prompt; never run it on your own initiative. A running session is refused: cck s
 to use `/rename` inside it, which you cannot run; tell the user to type it. Needs
 cck 0.2.3 or later.
 
+## Renew
+
+Only when the user explicitly asks to renew sessions (or answers the session-start
+reminder about favorites near cleanup with "yes, renew them"): `cck s --renew <id>...`,
+or `cck s --due --fav --renew` for every favorite about to be cleaned up. It sets the
+transcript's modified time to now, which restarts Claude Code's cleanup clock; the
+content is not changed. It touches files under `~/.claude`, so expect a permission
+prompt; never run it on your own initiative. With no ids and no filter it refuses.
+Needs cck 0.2.4 or later.
+
 ## Export
 
 Only when the user explicitly asks to export sessions: `cck s --export <id>...`
@@ -125,4 +135,4 @@ or to a directory the user did not name.
   is for the user, in `cck s` (Ctrl-X, which asks first).
 - Change `cleanupPeriodDays` unless the user asks. To keep sessions longer, suggest
   raising it in `~/.claude/settings.json` (e.g. 3650); continuing a session also
-  restarts its clock.
+  restarts its clock, and so does `cck s --renew` (when the user asks for it).

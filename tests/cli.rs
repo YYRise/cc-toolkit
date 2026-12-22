@@ -808,3 +808,141 @@ fn rename_appends_a_title_line_and_the_list_shows_it() {
     assert!(!out.status.success());
     assert_eq!(fs::read(&file).unwrap(), before);
 }
+
+/// The transcript of session `i` of `fixture`.
+fn transcript(config: &Path, i: usize) -> std::path::PathBuf {
+    let id = format!("{:08x}-0000-4000-8000-{:012x}", i, i);
+    config
+        .join("projects")
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .join(format!("{id}.jsonl"))
+}
+
+fn age_days(path: &Path) -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(fs::metadata(path).unwrap().modified().unwrap())
+        .unwrap_or_default()
+        .as_secs()
+        / 86_400
+}
+
+/// Three sessions last changed 40, 28 and 10 days ago (cleanup after 30 days: the
+/// first two are due, the third is not).
+fn aged_fixture(cwd: &Path) -> tempfile::TempDir {
+    let config = fixture(cwd, 3);
+    for (i, days) in [(0, 40), (1, 28), (2, 10)] {
+        let t = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400 + 60);
+        fs::File::options()
+            .write(true)
+            .open(transcript(config.path(), i))
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+    config
+}
+
+#[test]
+fn renew_by_id_restarts_the_clock_and_leaves_the_content_alone() {
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd = cwd.path().canonicalize().unwrap();
+    let config = aged_fixture(&cwd);
+    let c = config.path();
+    let before: Vec<Vec<u8>> = (0..3)
+        .map(|i| fs::read(transcript(c, i)).unwrap())
+        .collect();
+
+    // An ID prefix is enough.
+    let out = cck_plain(c, &cwd, &["--renew", "00000000"]);
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Renewed 1 session"), "{stdout}");
+    assert!(stdout.contains("title 0"), "{stdout}");
+    assert_eq!(age_days(&transcript(c, 0)), 0);
+    assert_eq!(age_days(&transcript(c, 1)), 28);
+    assert_eq!(age_days(&transcript(c, 2)), 10);
+    for (i, bytes) in before.iter().enumerate() {
+        assert_eq!(&fs::read(transcript(c, i)).unwrap(), bytes);
+    }
+
+    // The list no longer marks it, and it moves to the top.
+    let listed = cck(c, &cwd).env("CCK_LANG", "en").output().unwrap();
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    let first = listed.lines().find(|l| l.contains("title")).unwrap();
+    assert!(
+        first.contains("title 0") && !first.contains('⌛'),
+        "{listed}"
+    );
+
+    // Chinese output.
+    let out = Command::new(env!("CARGO_BIN_EXE_cck"))
+        .args(["sessions", "--renew", "00000001", "00000002"])
+        .current_dir(&cwd)
+        .env("CLAUDE_CONFIG_DIR", c)
+        .env("XDG_DATA_HOME", c.join("xdg-data"))
+        .env("PWD", &cwd)
+        .env("CCK_LANG", "zh")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("已续期 2 个会话"));
+}
+
+#[test]
+fn renew_with_a_filter_renews_only_the_matched_sessions() {
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd = cwd.path().canonicalize().unwrap();
+    let config = aged_fixture(&cwd);
+    let c = config.path();
+
+    let out = cck_plain(c, &cwd, &["--due", "--renew"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Renewed 2 sessions"));
+    assert_eq!(age_days(&transcript(c, 0)), 0);
+    assert_eq!(age_days(&transcript(c, 1)), 0);
+    // Not due: left as it was.
+    assert_eq!(age_days(&transcript(c, 2)), 10);
+
+    // Nothing is due any more.
+    let out = cck_plain(c, &cwd, &["--due", "--renew"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("No sessions match"));
+}
+
+#[test]
+fn renew_refuses_when_nothing_picks_the_sessions() {
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd = cwd.path().canonicalize().unwrap();
+    let config = aged_fixture(&cwd);
+    let c = config.path();
+    let ages = || {
+        (0..3)
+            .map(|i| age_days(&transcript(c, i)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ages(), [40, 28, 10]);
+
+    for args in [
+        // Neither IDs nor a filter; -a alone picks nothing either.
+        vec!["--renew"],
+        vec!["-a", "--renew"],
+        // IDs and filters together.
+        vec!["--due", "--renew", "00000000"],
+        // A typo among the IDs renews none of them.
+        vec!["--renew", "00000000", "ffffffff"],
+        // Other modes.
+        vec!["--renew", "00000000", "--json"],
+        vec!["--renew", "00000000", "--rename", "00000001", "x"],
+        vec!["--due", "--renew", "-l"],
+        vec!["--due", "--renew", "--search", "x"],
+    ] {
+        let out = cck_plain(c, &cwd, &args);
+        assert!(!out.status.success(), "{args:?}: {out:?}");
+        assert_eq!(ages(), [40, 28, 10], "{args:?}");
+    }
+}

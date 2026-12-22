@@ -107,6 +107,7 @@ fn rename_keymap(handle: &Rename) -> KeyMap {
         "ctrl-r",
         "alt-h",
         "alt-l",
+        "alt-r",
         "double-click",
     ] {
         ignore(&mut map, key);

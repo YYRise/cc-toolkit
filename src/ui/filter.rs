@@ -275,6 +275,50 @@ mod tests {
             .collect()
     }
 
+    /// `--renew` with a filter renews what the filter keeps and nothing else.
+    #[test]
+    fn renew_by_filter_touches_only_the_matched_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let mut m = model(d);
+        m.filters = Filters {
+            due: true,
+            ..Filters::default()
+        };
+        m.apply_filters();
+        let path = |id: &str| {
+            d.join("projects")
+                .join(if id == C { "-w-blog" } else { "-w-shop" })
+                .join(format!("{id}.jsonl"))
+        };
+        let age = |id: &str| {
+            SystemTime::now()
+                .duration_since(std::fs::metadata(path(id)).unwrap().modified().unwrap())
+                .unwrap()
+        };
+        let before_b = std::fs::metadata(path(B)).unwrap().modified().unwrap();
+        let bytes = std::fs::read(path(C)).unwrap();
+        crate::ui::open::renew(&m, &[]).unwrap();
+        assert!(age(C) < Duration::from_secs(60));
+        assert_eq!(std::fs::read(path(C)).unwrap(), bytes);
+        // B was 3 days old and not due: untouched.
+        assert_eq!(
+            std::fs::metadata(path(B)).unwrap().modified().unwrap(),
+            before_b
+        );
+        // By ID prefix, and a bad prefix renews nothing.
+        m.filters = Filters::default();
+        m.reload().unwrap();
+        crate::ui::open::renew(&m, &[B[..8].to_string()]).unwrap();
+        assert!(age(B) < Duration::from_secs(60));
+        let a_before = std::fs::metadata(path(A)).unwrap().modified().unwrap();
+        assert!(crate::ui::open::renew(&m, &[A.to_string(), "zzzz".into()]).is_err());
+        assert_eq!(
+            std::fs::metadata(path(A)).unwrap().modified().unwrap(),
+            a_before
+        );
+    }
+
     #[test]
     fn each_filter_alone_and_combined() {
         let dir = tempfile::tempdir().unwrap();

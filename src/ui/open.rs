@@ -252,6 +252,50 @@ pub fn rename(model: &Model, id: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// `cck sessions --renew [ID...]`: restarts the cleanup clock of the sessions named by
+/// `ids` (prefixes are enough), or of every session on screen when `ids` is empty
+/// (the model was loaded with the filters). One line per session, then the total.
+/// Fails, after trying them all, if any could not be renewed.
+pub fn renew(model: &Model, ids: &[String]) -> Result<()> {
+    let l = lang();
+    let mut sessions: Vec<&Session> = Vec::new();
+    if ids.is_empty() {
+        sessions.extend(model.groups.iter().flat_map(|g| &g.sessions));
+        if sessions.is_empty() {
+            eprintln!("{}", l.no_sessions_match());
+            std::process::exit(1);
+        }
+    } else {
+        // Resolve every ID first: a typo renews nothing.
+        for id in ids {
+            let (s, _) = find(model, id)?;
+            if !sessions.iter().any(|x| x.id == s.id) {
+                sessions.push(s);
+            }
+        }
+    }
+    let mut done = 0;
+    let mut failed = 0;
+    for s in sessions {
+        let short = &s.id[..8.min(s.id.len())];
+        match crate::claude::renew::renew(&model.config, s) {
+            Ok(()) => {
+                done += 1;
+                println!("  {short}  {}", super::display_title(s));
+            }
+            Err(e) => {
+                failed += 1;
+                eprintln!("  {short}  {e:#}");
+            }
+        }
+    }
+    println!("{}", l.renewed_count(done));
+    if failed > 0 {
+        bail!("{}", l.renew_failed_count(failed));
+    }
+    Ok(())
+}
+
 /// True if `id` is the session Claude Code reports as its own (`own`).
 fn is_current_session(id: &str, own: Option<String>) -> bool {
     own.is_some_and(|o| !o.trim().is_empty() && o.trim().eq_ignore_ascii_case(id))
